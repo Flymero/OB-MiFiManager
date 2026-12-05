@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -59,6 +58,7 @@ import com.flymero.mifimanager.ui.components.DeviceListItem
 import com.flymero.mifimanager.ui.components.DeviceMenuItem
 import com.flymero.mifimanager.ui.components.InfoRow
 import com.flymero.mifimanager.ui.components.KeyValueRow
+import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 import com.flymero.mifimanager.ui.components.SectionCard
 import com.flymero.mifimanager.ui.theme.ErrorLight
 import com.flymero.mifimanager.ui.theme.Success
@@ -89,7 +89,7 @@ fun DevicesScreen(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
-        ) { CircularProgressIndicator() }
+        ) { MiFiLoadingIndicator() }
         return
     }
 
@@ -115,6 +115,7 @@ fun DevicesScreen(
                 .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -123,6 +124,7 @@ fun DevicesScreen(
                 Text(text = "设备管理", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     IconButton(
+                        shapes = IconButtonDefaults.shapes(),
                         onClick = onNavigateToAuth,
                         colors = IconButtonDefaults.iconButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
@@ -131,6 +133,7 @@ fun DevicesScreen(
                         Icon(Icons.Default.Security, contentDescription = "上网认证")
                     }
                     IconButton(
+                        shapes = IconButtonDefaults.shapes(),
                         onClick = { viewModel.refresh() },
                         colors = IconButtonDefaults.iconButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
@@ -325,6 +328,8 @@ private fun ClientDeviceItem(
     viewModel: DevicesViewModel,
     onOpenDetails: () -> Unit
 ) {
+    val state by viewModel.state.collectAsState()
+    val canAct = state.devicesReady && state.macFiltersReady && !state.isActing && !state.isRefreshing
     val isCurrentDevice = currentDeviceMac.isNotBlank() && device.mac.trim().replace('-', ':').uppercase() == currentDeviceMac
     DeviceListItem(
         name = device.decodedName(),
@@ -342,13 +347,13 @@ private fun ClientDeviceItem(
                 Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
             }))
             if (isBlocked) {
-                add(DeviceMenuItem("解除屏蔽", { viewModel.unblockDevice(device.mac) }))
+                add(DeviceMenuItem("解除屏蔽", { viewModel.unblockDevice(device.mac) }, enabled = canAct))
             } else {
                 add(
                     DeviceMenuItem(
                         label = "屏蔽设备",
                         onClick = { viewModel.blockDevice(device.mac) },
-                        enabled = !isCurrentDevice
+                        enabled = !isCurrentDevice && currentDeviceMac.isNotBlank() && canAct
                     )
                 )
             }

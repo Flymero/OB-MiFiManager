@@ -3,6 +3,8 @@ package com.flymero.mifimanager.data.api
 import okhttp3.Interceptor
 import okhttp3.Response
 import java.security.MessageDigest
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 class DigestAuthInterceptor(
     private var username: String = "",
@@ -17,19 +19,42 @@ class DigestAuthInterceptor(
     private var nonce: String = ""
     private var qop: String = "auth"
     private var nonceCount: Int = 1
+    private var sessionUsername: String = ""
+    private var sessionVersion: Long = 0
+    private val _sessionExpired = MutableStateFlow(false)
+    val sessionExpired: StateFlow<Boolean> = _sessionExpired
 
     @Synchronized
     fun updateCredentials(username: String, password: String) {
-        this.username = username
-        this.password = password
+        sessionVersion++
+        this.sessionUsername = username
+        this.username = RouterProtocol.encodeCredential(username)
+        this.password = RouterProtocol.encodeCredential(password)
+        _sessionExpired.value = false
     }
 
     @Synchronized
     fun clearCredentials() {
+        sessionVersion++
         this.username = ""
         this.password = ""
         this.nonce = ""
         this.nonceCount = 1
+        this.sessionUsername = ""
+        _sessionExpired.value = false
+    }
+
+    @Synchronized
+    fun currentUsername(): String = sessionUsername
+
+    @Synchronized
+    fun sessionVersion(): Long = sessionVersion
+
+    @Synchronized
+    fun invalidateSession(expectedVersion: Long = sessionVersion) {
+        if (expectedVersion != sessionVersion) return
+        clearCredentials()
+        _sessionExpired.value = true
     }
 
     @Synchronized
@@ -44,6 +69,8 @@ class DigestAuthInterceptor(
         val request = chain.request()
 
         if (!isRouterRequest(request.url.host)) return chain.proceed(request)
+        // Login supplies its own two Digest URIs and must not reuse an old session.
+        if (request.url.encodedPath.endsWith("/login.cgi")) return chain.proceed(request)
         if (username.isEmpty()) return chain.proceed(request)
 
         if (nonce.isNotEmpty()) {

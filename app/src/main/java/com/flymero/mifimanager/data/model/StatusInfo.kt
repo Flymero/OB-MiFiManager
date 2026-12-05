@@ -25,18 +25,11 @@ data class StatusInfo(
     @SerializedName("password_status") val passwordStatus: String = "0"
 ) {
     fun networkType(): String = when (sysMode) {
-        "1" -> "GSM"
-        "3" -> "GPRS"
-        "5" -> "EDGE"
-        "7" -> "WCDMA"
-        "9" -> "HSDPA"
-        "11" -> "HSUPA"
-        "13" -> "HSPA"
-        "15" -> "HSPA+"
+        "3" -> "GSM"
+        "5", "15" -> "3G"
         "17" -> "LTE"
-        "19" -> "LTE+"
-        "21" -> "NR5G"
-        else -> "Unknown"
+        "0", "" -> "无服务"
+        else -> "未知 ($sysMode)"
     }
 
     fun formattedUptime(): String {

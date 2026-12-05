@@ -24,8 +24,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,13 +63,14 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SignalCellularAlt
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Button
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -121,6 +120,7 @@ import com.flymero.mifimanager.data.model.PlanSimCard
 import com.flymero.mifimanager.data.model.StatisticsInfo
 import com.flymero.mifimanager.data.model.StatusInfo
 import com.flymero.mifimanager.ui.components.CardTitle
+import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 import com.flymero.mifimanager.ui.components.KeyValueRow
 import com.flymero.mifimanager.ui.components.SectionCard
 import com.flymero.mifimanager.ui.components.SectionDivider
@@ -178,7 +178,7 @@ fun DashboardScreen(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            CircularProgressIndicator()
+            MiFiLoadingIndicator()
         }
         return
     }
@@ -301,14 +301,14 @@ fun DashboardScreen(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (isEditingCards) {
-                            IconButton(onClick = { showAddCards = true }) {
+                            IconButton(shapes = IconButtonDefaults.shapes(), onClick = { showAddCards = true }) {
                                 Icon(Icons.Default.Add, contentDescription = "添加首页卡片")
                             }
-                            IconButton(onClick = viewModel::resetDashboardCards) {
+                            IconButton(shapes = IconButtonDefaults.shapes(), onClick = viewModel::resetDashboardCards) {
                                 Icon(Icons.Default.RestartAlt, contentDescription = "恢复默认首页卡片")
                             }
                         }
-                        IconButton(onClick = {
+                        IconButton(shapes = IconButtonDefaults.shapes(), onClick = {
                             val enteringEdit = !isEditingCards
                             isEditingCards = enteringEdit
                             showEditDragHint = enteringEdit && viewModel.consumeDashboardEditHint()
@@ -763,6 +763,7 @@ private fun DashboardCardsList(
                                     }
                                 }
                                 IconButton(
+                                    shapes = IconButtonDefaults.shapes(),
                                     onClick = { onRemove(card) },
                                     modifier = Modifier.size(34.dp)
                                 ) {
@@ -1232,11 +1233,9 @@ private fun PlanUsageDashboardCard(
                 }
             }
         }
-        LinearProgressIndicator(
+        LinearWavyProgressIndicator(
             progress = { plan.usagePercent() / 100f },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(7.dp),
+            modifier = Modifier.fillMaxWidth(),
             color = MaterialTheme.colorScheme.primary,
             trackColor = MaterialTheme.colorScheme.outlineVariant
         )
@@ -1377,9 +1376,10 @@ private fun AddDashboardCardsSheet(
         } else {
             missingCards.forEach { card ->
                 OutlinedButton(
+                    contentPadding = ButtonDefaults.ContentPadding,
                     onClick = { onAdd(card) },
                     modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large
+                    shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
@@ -1388,9 +1388,10 @@ private fun AddDashboardCardsSheet(
             }
         }
         Button(
+            contentPadding = ButtonDefaults.ContentPadding,
             onClick = onClose,
             modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large
+            shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
         ) {
             Text("完成")
         }
@@ -1523,7 +1524,7 @@ private fun DetailHeader(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(onClick = onBack) {
+        IconButton(shapes = IconButtonDefaults.shapes(), onClick = onBack) {
             Icon(
                 Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = "返回"
@@ -1536,23 +1537,6 @@ private fun DetailHeader(
             fontWeight = FontWeight.SemiBold
         )
         action?.invoke()
-    }
-}
-
-@Composable
-private fun Modifier.pressScale(
-    interactionSource: MutableInteractionSource,
-    enabled: Boolean = true
-): Modifier {
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (enabled && pressed) 0.97f else 1f,
-        animationSpec = mifiFastEffectsSpec(),
-        label = "pressScale"
-    )
-    return graphicsLayer {
-        scaleX = scale
-        scaleY = scale
     }
 }
 
@@ -1589,7 +1573,7 @@ private fun CopyableKeyValueRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            IconButton(onClick = {
+            IconButton(shapes = IconButtonDefaults.shapes(), onClick = {
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText(clipLabel, value))
                 Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
@@ -1679,12 +1663,11 @@ private fun PackageDetailSheet(
     ) {
         item(key = "header") {
             DetailHeader(title = "套餐详情", onBack = onClose) {
-                val refreshInteraction = remember { MutableInteractionSource() }
                 TextButton(
+                    shapes = ButtonDefaults.shapes(),
+                    contentPadding = ButtonDefaults.TextButtonContentPadding,
                     onClick = onRefresh,
-                    enabled = !isRefreshing,
-                    modifier = Modifier.pressScale(refreshInteraction, enabled = !isRefreshing),
-                    interactionSource = refreshInteraction
+                    enabled = !isRefreshing
                 ) {
                     Text(if (isRefreshing) "刷新中..." else "刷新")
                 }
@@ -1750,11 +1733,9 @@ private fun PackageDetailSheet(
                             )
                         }
                     }
-                    LinearProgressIndicator(
+                    LinearWavyProgressIndicator(
                         progress = { plan.usagePercent() / 100f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         color = MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.outlineVariant
                     )
@@ -1876,25 +1857,19 @@ private fun PackageDetailSheet(
 
         item(key = "actions") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                val ordersInteraction = remember { MutableInteractionSource() }
                 OutlinedButton(
+                    contentPadding = ButtonDefaults.ContentPadding,
                     onClick = onShowOrders,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pressScale(ordersInteraction),
-                    shape = MaterialTheme.shapes.large,
-                    interactionSource = ordersInteraction
+                    modifier = Modifier.fillMaxWidth(),
+                    shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
                 ) {
                     Text("历史订单")
                 }
-                val closeInteraction = remember { MutableInteractionSource() }
                 Button(
+                    contentPadding = ButtonDefaults.ContentPadding,
                     onClick = onClose,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pressScale(closeInteraction),
-                    shape = MaterialTheme.shapes.large,
-                    interactionSource = closeInteraction
+                    modifier = Modifier.fillMaxWidth(),
+                    shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
                 ) {
                     Text("知道了")
                 }
@@ -1999,7 +1974,7 @@ private fun OrderHistorySheet(
             contentAlignment = Alignment.Center
         ) {
             when {
-                isLoading -> CircularProgressIndicator()
+                isLoading -> MiFiLoadingIndicator()
                 error != null -> Text(
                     text = error,
                     color = MaterialTheme.colorScheme.error,
@@ -2022,13 +1997,11 @@ private fun OrderHistorySheet(
                         }
                         if (displayCount < orders.size) {
                             item {
-                                val loadMoreInteraction = remember { MutableInteractionSource() }
                                 TextButton(
+                                    shapes = ButtonDefaults.shapes(),
+                                    contentPadding = ButtonDefaults.TextButtonContentPadding,
                                     onClick = onLoadMore,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .pressScale(loadMoreInteraction),
-                                    interactionSource = loadMoreInteraction
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text("查看更多（剩余 ${orders.size - displayCount} 条）")
                                 }
@@ -2039,14 +2012,11 @@ private fun OrderHistorySheet(
             }
         }
 
-        val closeInteraction = remember { MutableInteractionSource() }
         Button(
+            contentPadding = ButtonDefaults.ContentPadding,
             onClick = onClose,
-            modifier = Modifier
-                .fillMaxWidth()
-                .pressScale(closeInteraction),
-            shape = MaterialTheme.shapes.large,
-            interactionSource = closeInteraction
+            modifier = Modifier.fillMaxWidth(),
+            shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
         ) {
             Text("返回套餐详情")
         }

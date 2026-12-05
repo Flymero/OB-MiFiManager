@@ -27,11 +27,13 @@ import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -97,6 +99,7 @@ fun LoginScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         IconButton(
+            shapes = IconButtonDefaults.shapes(),
             onClick = themeControl.toggle,
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -172,7 +175,7 @@ fun LoginScreen(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     keyboardActions = KeyboardActions(onNext = { rechargeNoFocus.requestFocus() }),
                     trailingIcon = {
-                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                        IconButton(shapes = IconButtonDefaults.shapes(), onClick = { passwordVisible = !passwordVisible }) {
                             Crossfade(targetState = passwordVisible, animationSpec = mifiFastEffectsSpec(), label = "password-icon") { visible ->
                                 Icon(
                                     imageVector = if (visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
@@ -237,18 +240,19 @@ fun LoginScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             Button(
+                contentPadding = ButtonDefaults.ContentPadding,
                 onClick = { viewModel.login(username, password, rechargeNo, rememberMe) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(50.dp),
-                shape = MaterialTheme.shapes.large,
+                shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large),
                 enabled = !state.isLoading && username.isNotEmpty() && password.isNotEmpty()
             ) {
                 Crossfade(targetState = state.isLoading, animationSpec = mifiFastEffectsSpec(), label = "login-button") { loading ->
                     if (loading) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(24.dp),
-                            color = MaterialTheme.colorScheme.onPrimary
+                            color = LocalContentColor.current
                         )
                     } else {
                         Text("登录", style = MaterialTheme.typography.titleMedium)

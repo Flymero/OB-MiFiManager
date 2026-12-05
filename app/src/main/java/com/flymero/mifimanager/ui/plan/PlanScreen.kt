@@ -23,11 +23,11 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.flymero.mifimanager.ui.components.InfoRow
 import com.flymero.mifimanager.ui.components.KeyValueRow
+import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 import com.flymero.mifimanager.ui.util.formatCarrierName
 
 @Composable
@@ -52,7 +53,7 @@ fun PlanScreen(viewModel: PlanViewModel = hiltViewModel()) {
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
-        ) { CircularProgressIndicator() }
+        ) { MiFiLoadingIndicator() }
         return
     }
 
@@ -66,7 +67,7 @@ fun PlanScreen(viewModel: PlanViewModel = hiltViewModel()) {
         ) {
             Text(text = state.error!!, color = MaterialTheme.colorScheme.error)
             Spacer(modifier = Modifier.height(16.dp))
-            IconButton(onClick = { viewModel.refresh() }) {
+            IconButton(shapes = IconButtonDefaults.shapes(), onClick = { viewModel.refresh() }) {
                 Icon(Icons.Default.Refresh, contentDescription = "重试")
             }
         }
@@ -93,7 +94,7 @@ fun PlanScreen(viewModel: PlanViewModel = hiltViewModel()) {
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold
             )
-            IconButton(onClick = { viewModel.refresh() }) {
+            IconButton(shapes = IconButtonDefaults.shapes(), onClick = { viewModel.refresh() }) {
                 Icon(Icons.Default.Refresh, contentDescription = "刷新")
             }
         }
@@ -121,11 +122,9 @@ fun PlanScreen(viewModel: PlanViewModel = hiltViewModel()) {
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                LinearProgressIndicator(
+                LinearWavyProgressIndicator(
                     progress = { plan.usagePercent() / 100f },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.2f),
                 )

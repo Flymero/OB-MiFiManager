@@ -50,6 +50,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -76,6 +77,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.flymero.mifimanager.data.model.RouterValidation
 import com.flymero.mifimanager.data.model.DhcpInfo
 import com.flymero.mifimanager.data.model.HomepageInfo
 import com.flymero.mifimanager.data.model.PlanEquipment
@@ -87,6 +89,7 @@ import com.flymero.mifimanager.data.model.WlanMacFiltersInfo
 import com.flymero.mifimanager.navigation.LocalGlobalSnackbar
 import com.flymero.mifimanager.ui.components.InfoRow
 import com.flymero.mifimanager.ui.components.KeyValueRow
+import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 import com.flymero.mifimanager.ui.theme.LocalThemeControl
 import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
 import com.flymero.mifimanager.ui.theme.mifiFastSpatialSpec
@@ -135,7 +138,7 @@ fun DeviceScreen(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
-        ) { CircularProgressIndicator() }
+        ) { MiFiLoadingIndicator() }
         return
     }
 
@@ -170,12 +173,13 @@ fun DeviceScreen(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     IconButton(
+                        shapes = IconButtonDefaults.shapes(),
                         onClick = viewModel::refresh,
                         enabled = !state.isRefreshing && !state.operationInProgress
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = "刷新")
                     }
-                    IconButton(onClick = themeControl.toggle) {
+                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = themeControl.toggle) {
                         Icon(
                             imageVector = if (themeControl.isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
                             contentDescription = if (themeControl.isDark) "切换到浅色模式" else "切换到深色模式"
@@ -185,6 +189,7 @@ fun DeviceScreen(
             }
 
             RouterStatusBanner(state = state)
+            state.readError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
             DeviceInfoCard(
                 homepage = homepage,
@@ -197,6 +202,7 @@ fun DeviceScreen(
             )
 
             SimManagementCard(
+                enabled = state.simReady && !state.operationInProgress && !state.isRefreshing,
                 simInfo = simInfo,
                 planEquipment = planEquipment,
                 homepageNetworkName = homepage.networkName,
@@ -205,12 +211,14 @@ fun DeviceScreen(
             )
 
             NetworkCard(
+                enabled = state.wanReady && !state.operationInProgress && !state.isRefreshing,
                 wan = wan,
                 apn = apn.apn,
                 onOpenModeSheet = { showNetworkModeSheet = true }
             )
 
             DhcpCard(
+                enabled = state.dhcpReady && !state.operationInProgress && !state.isRefreshing,
                 dhcp = dhcp,
                 dnsExpanded = dnsExpanded,
                 onToggleDns = { dnsExpanded = !dnsExpanded },
@@ -223,7 +231,9 @@ fun DeviceScreen(
 
             MacBlacklistCard(
                 macFilters = state.macFiltersInfo,
-                isSyncing = state.isMacFilterSyncing,
+                isSyncing = state.isMacFilterSyncing || state.isRefreshing,
+                isReady = state.macFiltersReady,
+                enabled = state.macFiltersReady && !state.operationInProgress && !state.isRefreshing && state.macFiltersInfo.isBlacklistMode(),
                 onToggleEnabled = viewModel::setMacBlacklistEnabled,
                 onAddMac = { showAddMacDialog = true },
                 onRemoveMac = viewModel::removeMacFromBlacklist
@@ -268,6 +278,8 @@ fun DeviceScreen(
                         label = "network-mode-option"
                     )
                     TextButton(
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = ButtonDefaults.TextButtonContentPadding,
                         onClick = {
                             showNetworkModeSheet = false
                             if (option.value != wan.nwMode) viewModel.setNetworkMode(option.value)
@@ -303,12 +315,12 @@ fun DeviceScreen(
             title = { Text("重启设备") },
             text = { Text("确定要重启随身 WiFi 吗？重启期间网络将断开。") },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = {
                     showRestartDialog = false
                     viewModel.restartDevice()
                 }) { Text("确定") }
             },
-            dismissButton = { TextButton(onClick = { showRestartDialog = false }) { Text("取消") } }
+            dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = { showRestartDialog = false }) { Text("取消") } }
         )
     }
 
@@ -318,12 +330,12 @@ fun DeviceScreen(
             title = { Text("恢复出厂设置") },
             text = { Text("将清除所有配置并重启设备，此操作不可撤销。") },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = {
                     showResetDialog = false
                     viewModel.restoreFactory()
                 }) { Text("确定", color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { showResetDialog = false }) { Text("取消") } }
+            dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = { showResetDialog = false }) { Text("取消") } }
         )
     }
 
@@ -362,6 +374,8 @@ fun DeviceScreen(
             },
             confirmButton = {
                 TextButton(
+                    shapes = ButtonDefaults.shapes(),
+                    contentPadding = ButtonDefaults.TextButtonContentPadding,
                     onClick = {
                         showPasswordDialog = false
                         viewModel.changePassword(newPwd)
@@ -369,7 +383,7 @@ fun DeviceScreen(
                     enabled = newPwd.isNotEmpty() && newPwd == confirmPwd
                 ) { Text("保存") }
             },
-            dismissButton = { TextButton(onClick = { showPasswordDialog = false }) { Text("取消") } }
+            dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = { showPasswordDialog = false }) { Text("取消") } }
         )
     }
 
@@ -403,6 +417,8 @@ fun DeviceScreen(
             },
             confirmButton = {
                 TextButton(
+                    shapes = ButtonDefaults.shapes(),
+                    contentPadding = ButtonDefaults.TextButtonContentPadding,
                     onClick = {
                         showAddMacDialog = false
                         viewModel.addMacToBlacklist(macAddress)
@@ -410,7 +426,7 @@ fun DeviceScreen(
                     enabled = isValidMacAddress(macAddress)
                 ) { Text("添加") }
             },
-            dismissButton = { TextButton(onClick = { showAddMacDialog = false }) { Text("取消") } }
+            dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = { showAddMacDialog = false }) { Text("取消") } }
         )
     }
 
@@ -433,6 +449,7 @@ fun DeviceScreen(
                         value = staticIp,
                         onValueChange = { staticIp = it },
                         label = { Text("IP 地址") },
+                        supportingText = { Text(RouterValidation.staticIpError(dhcp, staticMac, staticIp) ?: "地址可用") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
@@ -440,14 +457,16 @@ fun DeviceScreen(
             },
             confirmButton = {
                 TextButton(
+                    shapes = ButtonDefaults.shapes(),
+                    contentPadding = ButtonDefaults.TextButtonContentPadding,
                     onClick = {
                         showAddStaticIpDialog = false
                         viewModel.addStaticIp(staticMac, staticIp)
                     },
-                    enabled = isValidMacAddress(staticMac) && staticIp.count { it == '.' } == 3
+                    enabled = state.dhcpReady && !state.operationInProgress && RouterValidation.staticIpError(dhcp, staticMac, staticIp) == null
                 ) { Text("添加") }
             },
-            dismissButton = { TextButton(onClick = { showAddStaticIpDialog = false }) { Text("取消") } }
+            dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = { showAddStaticIpDialog = false }) { Text("取消") } }
         )
     }
 }
@@ -488,7 +507,7 @@ private fun RouterStatusBanner(state: DeviceState) {
         }
         else -> {
             title = "后台已连接"
-            detail = "设备状态可正常读取"
+            detail = if (state.readError == null) "设备状态可正常读取" else "部分配置读取失败，请刷新后操作"
         }
     }
 
@@ -594,6 +613,7 @@ private fun DeviceInfoCard(
 
 @Composable
 private fun SimManagementCard(
+    enabled: Boolean,
     simInfo: SimInfo,
     planEquipment: PlanEquipment?,
     homepageNetworkName: String,
@@ -714,7 +734,7 @@ private fun SimManagementCard(
                                 color = MaterialTheme.colorScheme.error,
                                 fontWeight = FontWeight.SemiBold
                             )
-                            else -> TextButton(onClick = { onSwitchSim(sim.simId) }) {
+                            else -> TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, enabled = enabled, onClick = { onSwitchSim(sim.simId) }) {
                                 Text("切换")
                             }
                         }
@@ -752,7 +772,7 @@ private fun SimManagementCard(
                             modifier = Modifier.size(22.dp)
                         )
                     } else {
-                        TextButton(onClick = { onSwitchSim("4") }) {
+                        TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, enabled = enabled, onClick = { onSwitchSim("4") }) {
                             Text("切换")
                         }
                     }
@@ -764,6 +784,7 @@ private fun SimManagementCard(
 
 @Composable
 private fun NetworkCard(
+    enabled: Boolean,
     wan: WanInfo,
     apn: String,
     onOpenModeSheet: () -> Unit
@@ -774,7 +795,7 @@ private fun NetworkCard(
         InfoRow("APN", apn.ifBlank { "--" })
 
         Spacer(modifier = Modifier.height(8.dp))
-        OutlinedButton(onClick = onOpenModeSheet, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(contentPadding = ButtonDefaults.ContentPadding, shapes = ButtonDefaults.shapes(), enabled = enabled, onClick = onOpenModeSheet, modifier = Modifier.fillMaxWidth()) {
             Text("切换网络模式")
         }
     }
@@ -782,6 +803,7 @@ private fun NetworkCard(
 
 @Composable
 private fun DhcpCard(
+    enabled: Boolean,
     dhcp: DhcpInfo,
     dnsExpanded: Boolean,
     onToggleDns: () -> Unit,
@@ -840,13 +862,18 @@ private fun DhcpCard(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
+                        contentPadding = ButtonDefaults.ContentPadding,
+                        shapes = ButtonDefaults.shapes(),
+                        enabled = enabled,
                         onClick = { onSaveDns(false, "", "") },
                         modifier = Modifier.weight(1f)
                     ) { Text("恢复默认") }
                     Button(
+                        contentPadding = ButtonDefaults.ContentPadding,
+                        shapes = ButtonDefaults.shapes(),
                         onClick = { onSaveDns(true, dns1, dns2) },
                         modifier = Modifier.weight(1f),
-                        enabled = dns1.isNotBlank()
+                        enabled = enabled && RouterValidation.dnsError(true, dns1, dns2) == null
                     ) { Text("保存") }
                 }
             }
@@ -887,14 +914,14 @@ private fun DhcpCard(
                                 Text(entry.mac, style = MaterialTheme.typography.bodySmall)
                                 Text(entry.ip, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             }
-                            TextButton(onClick = { onDeleteStaticIp(entry.mac) }) {
+                            TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, enabled = enabled, onClick = { onDeleteStaticIp(entry.mac) }) {
                                 Icon(Icons.Default.DeleteOutline, contentDescription = null)
                             }
                         }
                         HorizontalDivider()
                     }
                 }
-                OutlinedButton(onClick = onAddStaticIp, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(contentPadding = ButtonDefaults.ContentPadding, shapes = ButtonDefaults.shapes(), enabled = enabled, onClick = onAddStaticIp, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.Add, contentDescription = null)
                     Text("  添加绑定")
                 }
@@ -907,6 +934,8 @@ private fun DhcpCard(
 private fun MacBlacklistCard(
     macFilters: WlanMacFiltersInfo,
     isSyncing: Boolean,
+    isReady: Boolean,
+    enabled: Boolean,
     onToggleEnabled: (Boolean) -> Unit,
     onAddMac: () -> Unit,
     onRemoveMac: (Int) -> Unit
@@ -925,7 +954,10 @@ private fun MacBlacklistCard(
                 )
                 Crossfade(
                     targetState = when {
-                        isSyncing -> "重连后正在同步…"
+                        isSyncing -> "正在同步…"
+                        !isReady -> "配置读取失败，请刷新"
+                        macFilters.mode == "1" -> "当前为白名单模式"
+                        !macFilters.isBlacklistMode() -> "未知过滤模式"
                         macFilters.isEnabled() -> "已启用"
                         else -> "未启用"
                     },
@@ -940,22 +972,26 @@ private fun MacBlacklistCard(
                 }
             }
             Switch(
-                checked = macFilters.isEnabled(),
+                checked = macFilters.isEnabled() && macFilters.isBlacklistMode(),
                 onCheckedChange = onToggleEnabled,
-                enabled = !isSyncing
+                enabled = enabled && !isSyncing
             )
         }
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-        InfoRow("过滤模式", "黑名单模式")
+        InfoRow("过滤模式", when (macFilters.mode) { "1" -> "白名单模式"; "2" -> "黑名单模式"; else -> "--" })
 
         if (isSyncing) {
             Text(
-                text = "已提交到路由器，重连后会自动刷新这里的状态。",
+                text = "正在读取路由器的过滤配置。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp)
             )
+        } else if (!isReady) {
+            Text("当前保留上次读取的配置，刷新成功后可继续操作。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (!macFilters.isBlacklistMode()) {
+            Text("设备当前使用白名单，请在路由器管理页调整过滤模式。", color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else if (!macFilters.isEnabled()) {
             Text(
                 text = "当前未生效，开启后才会按黑名单拦截。",
@@ -994,8 +1030,10 @@ private fun MacBlacklistCard(
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = ButtonDefaults.TextButtonContentPadding,
                         onClick = { onRemoveMac(index) },
-                        enabled = !isSyncing
+                        enabled = enabled && !isSyncing
                     ) {
                         Icon(Icons.Default.DeleteOutline, contentDescription = null)
                         Text(" 删除")
@@ -1006,9 +1044,11 @@ private fun MacBlacklistCard(
 
         Spacer(modifier = Modifier.height(8.dp))
         OutlinedButton(
+            contentPadding = ButtonDefaults.ContentPadding,
+            shapes = ButtonDefaults.shapes(),
             onClick = onAddMac,
             modifier = Modifier.fillMaxWidth(),
-            enabled = !isSyncing
+            enabled = enabled && !isSyncing
         ) {
             Icon(Icons.Default.Add, contentDescription = null)
             Text("  手动添加")
@@ -1023,16 +1063,16 @@ private fun ActionsCard(
     onLogout: () -> Unit
 ) {
     ManagementCard(title = "操作") {
-        OutlinedButton(onClick = onChangePassword, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(contentPadding = ButtonDefaults.ContentPadding, shapes = ButtonDefaults.shapes(), onClick = onChangePassword, modifier = Modifier.fillMaxWidth()) {
             Text("修改管理密码")
         }
 
-        Button(onClick = onRestart, modifier = Modifier.fillMaxWidth()) {
+        Button(contentPadding = ButtonDefaults.ContentPadding, shapes = ButtonDefaults.shapes(), onClick = onRestart, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Default.RestartAlt, contentDescription = null)
             Text("  重启设备")
         }
 
-        OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(contentPadding = ButtonDefaults.ContentPadding, shapes = ButtonDefaults.shapes(), onClick = onLogout, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
             Text("  退出登录")
         }
@@ -1063,6 +1103,8 @@ private fun DangerZoneCard(onRestoreFactory: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Button(
+                contentPadding = ButtonDefaults.ContentPadding,
+                shapes = ButtonDefaults.shapes(),
                 onClick = onRestoreFactory,
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(
@@ -1146,12 +1188,17 @@ private fun networkModeOptions(defaultMode: String): List<NetworkModeOption> = w
     "7" -> listOf(
         NetworkModeOption("7", "关闭移动网络")
     )
-    else -> listOf(
+    "1" -> listOf(
         NetworkModeOption("1", "自动"),
         NetworkModeOption("2", "仅 4G"),
         NetworkModeOption("3", "4G/3G 自动"),
-        NetworkModeOption("5", "仅 3G")
+        NetworkModeOption("8", "4G/2G 自动"),
+        NetworkModeOption("4", "3G/2G 自动"),
+        NetworkModeOption("5", "仅 3G"),
+        NetworkModeOption("6", "仅 2G"),
+        NetworkModeOption("7", "关闭移动网络")
     )
+    else -> emptyList()
 }
 
 private val MAC_ADDRESS_REGEX = Regex("^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
@@ -1237,14 +1284,14 @@ private fun isNetworkCarrierFallbackSim(
     sim: SimCard
 ): Boolean {
     if (!sim.isPresent()) return false
-    return sim.simId == simInfo.currentSimId || sim.simId == simInfo.soleSimId
+    return sim.simId == simInfo.currentSimId
 }
 
 private fun isCurrentSim(
     simInfo: SimInfo,
     sim: SimCard
 ): Boolean {
-    return simInfo.switchMode == "1" && sim.simId == simInfo.soleSimId
+    return sim.simId == simInfo.currentSimId && simInfo.currentSimBanned != "1"
 }
 
 private fun copyToClipboard(context: Context, label: String, value: String) {

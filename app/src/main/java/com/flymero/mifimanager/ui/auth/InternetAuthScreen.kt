@@ -26,7 +26,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
 import com.flymero.mifimanager.ui.theme.mifiFastSpatialSpec
+import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 
 @Composable
 fun InternetAuthScreen(viewModel: InternetAuthViewModel = hiltViewModel()) {
@@ -71,7 +72,7 @@ fun InternetAuthScreen(viewModel: InternetAuthViewModel = hiltViewModel()) {
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
-        ) { CircularProgressIndicator() }
+        ) { MiFiLoadingIndicator() }
         return
     }
 
@@ -95,7 +96,7 @@ fun InternetAuthScreen(viewModel: InternetAuthViewModel = hiltViewModel()) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.height(16.dp))
-            Button(onClick = { viewModel.refresh() }) {
+            Button(contentPadding = ButtonDefaults.ContentPadding, shapes = ButtonDefaults.shapes(), onClick = { viewModel.refresh() }) {
                 Text("重试")
             }
         }
@@ -120,6 +121,7 @@ fun InternetAuthScreen(viewModel: InternetAuthViewModel = hiltViewModel()) {
                     fontWeight = FontWeight.SemiBold
                 )
                 IconButton(
+                    shapes = IconButtonDefaults.shapes(),
                     onClick = { viewModel.refresh() },
                     colors = IconButtonDefaults.iconButtonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
@@ -215,13 +217,13 @@ private fun AuthTerminalCard(
             title = { Text("重新认证") },
             text = { Text("该设备已通过认证，确认要重新认证吗？") },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = {
                     showReauthConfirm = false
                     onSendSms("")
                 }) { Text("确认") }
             },
             dismissButton = {
-                TextButton(onClick = { showReauthConfirm = false }) { Text("取消") }
+                TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = { showReauthConfirm = false }) { Text("取消") }
             }
         )
     }
@@ -306,10 +308,11 @@ private fun AuthTerminalCard(
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
                                 )
                                 Button(
+                                    contentPadding = ButtonDefaults.ContentPadding,
                                     onClick = { onSendSms(phoneNum) },
                                     modifier = Modifier.fillMaxWidth(),
                                     enabled = phoneNum.length >= 11,
-                                    shape = MaterialTheme.shapes.large
+                                    shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
                                 ) {
                                     Text("发送验证码")
                                 }
@@ -329,15 +332,17 @@ private fun AuthTerminalCard(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     OutlinedButton(
+                                        contentPadding = ButtonDefaults.ContentPadding,
                                         onClick = onCancel,
                                         modifier = Modifier.weight(1f),
-                                        shape = MaterialTheme.shapes.large
+                                        shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
                                     ) { Text("取消") }
                                     Button(
+                                        contentPadding = ButtonDefaults.ContentPadding,
                                         onClick = { onVerify(verifyCode) },
                                         modifier = Modifier.weight(1f),
                                         enabled = verifyCode.isNotEmpty(),
-                                        shape = MaterialTheme.shapes.large
+                                        shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
                                     ) { Text("验证") }
                                 }
                             }
@@ -354,9 +359,10 @@ private fun AuthTerminalCard(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     HorizontalDivider()
                     OutlinedButton(
+                        contentPadding = ButtonDefaults.ContentPadding,
                         onClick = { showReauthConfirm = true },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large
+                        shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
                     ) {
                         Text("重新认证")
                     }

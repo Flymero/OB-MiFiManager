@@ -10,6 +10,7 @@ import com.flymero.mifimanager.data.model.StatisticsInfo
 import com.flymero.mifimanager.data.model.StatusInfo
 import com.flymero.mifimanager.data.local.DataStoreHelper
 import com.flymero.mifimanager.data.repository.MiFiRepository
+import com.flymero.mifimanager.data.api.operationFailureMessage
 import com.flymero.mifimanager.ui.GlobalMessageBus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
@@ -286,22 +287,33 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun toggleCellular(connect: Boolean) {
+        if (_state.value.cellularConnecting) return
+        _state.value = _state.value.copy(cellularConnecting = true)
         viewModelScope.launch {
-            _state.value = _state.value.copy(cellularConnecting = true)
             val result = repository.toggleCellular(connect)
             val success = result.getOrNull()?.isSuccess == true
+            var confirmed = false
             if (success) {
-                delay(if (connect) 8000 else 2000)
+                for (attempt in 1..6) {
+                    delay(2000)
+                    val homepage = repository.getHomepageInfo()
+                    homepage.getOrNull()?.let { _state.value = _state.value.copy(homepageInfo = it) }
+                    val expected = if (connect) "cellular" else "disabled"
+                    confirmed = homepage.getOrNull()?.connectDisconnect == expected
+                    if (confirmed && connect) confirmed = repository.getWanPdpContextInfo().getOrNull()?.activeContext() != null
+                    if (confirmed) break
+                }
             }
-            refreshHomepage()
             _state.value = _state.value.copy(
                 cellularConnecting = false
             )
             globalMessageBus.post(
-                if (success) {
+                if (confirmed) {
                     if (connect) "蜂窝网络已连接" else "蜂窝网络已断开"
+                } else if (success) {
+                    "切换请求已提交，连接结果待确认，请稍后刷新"
                 } else {
-                    "蜂窝网络切换失败"
+                    operationFailureMessage(result.exceptionOrNull(), "蜂窝网络切换")
                 }
             )
         }

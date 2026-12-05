@@ -2,15 +2,15 @@ package com.flymero.mifimanager.ui.signal
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.flymero.mifimanager.data.model.EngineeringInfo
-import com.flymero.mifimanager.data.model.PdpContext
-import com.flymero.mifimanager.data.model.StatusInfo
-import com.flymero.mifimanager.data.model.WanPdpContextInfo
+import com.flymero.mifimanager.data.model.*
 import com.flymero.mifimanager.data.repository.MiFiRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -20,75 +20,64 @@ data class SignalState(
     val pdpContext: PdpContext? = null,
     val networkName: String = "",
     val isLoading: Boolean = true,
+    val error: String? = null,
+    val connectionFresh: Boolean = false,
     val localCurrentConnSeconds: Long = 0,
     val localTotalConnSeconds: Long = 0
 )
 
 @HiltViewModel
-class SignalViewModel @Inject constructor(
-    private val repository: MiFiRepository
-) : ViewModel() {
-
+class SignalViewModel @Inject constructor(private val repository: MiFiRepository) : ViewModel() {
     private val _state = MutableStateFlow(SignalState())
     val state: StateFlow<SignalState> = _state
-
-    private var lastApiCurrentConn: Long = 0
-    private var lastApiTotalConn: Long = 0
+    private var lastConnectionReadNanos = 0L
 
     init {
         viewModelScope.launch {
-            while (true) {
-                val eng = repository.getEngineeringInfo()
-                val status = repository.getStatusInfo()
-                val pdp = repository.getWanPdpContextInfo()
-                val newEng = eng.getOrDefault(_state.value.engineeringInfo)
-                val newStatus = status.getOrDefault(_state.value.statusInfo)
-                val pdpInfo = pdp.getOrDefault(WanPdpContextInfo())
-                val newPdp = pdpInfo.pdpList.firstOrNull() ?: _state.value.pdpContext
-                val newNetwork = pdpInfo.networkName.ifBlank { _state.value.networkName }
-
-                val apiCurrent = newPdp?.currentConnSeconds?.toLongOrNull() ?: 0
-                val apiTotal = newPdp?.totalConnSeconds?.toLongOrNull() ?: 0
-                if (apiCurrent != lastApiCurrentConn || apiTotal != lastApiTotalConn) {
-                    lastApiCurrentConn = apiCurrent
-                    lastApiTotalConn = apiTotal
-                }
-
-                if (newEng != _state.value.engineeringInfo ||
-                    newStatus != _state.value.statusInfo ||
-                    newPdp != _state.value.pdpContext ||
-                    newNetwork != _state.value.networkName ||
-                    _state.value.isLoading
-                ) {
-                    _state.value = SignalState(
-                        engineeringInfo = newEng,
-                        statusInfo = newStatus,
-                        pdpContext = newPdp,
-                        networkName = newNetwork,
-                        isLoading = false,
-                        localCurrentConnSeconds = apiCurrent,
-                        localTotalConnSeconds = apiTotal
-                    )
-                }
+            while (isActive) {
+                refresh()
                 delay(5000)
             }
         }
-        startConnTimeTicker()
-    }
-
-    private fun startConnTimeTicker() {
         viewModelScope.launch {
-            while (true) {
+            while (isActive) {
                 delay(1000)
-                val current = _state.value.localCurrentConnSeconds
-                val total = _state.value.localTotalConnSeconds
-                if (current > 0 || total > 0) {
-                    _state.value = _state.value.copy(
-                        localCurrentConnSeconds = current + 1,
-                        localTotalConnSeconds = total + 1
+                val current = _state.value
+                val fresh = current.connectionFresh && System.nanoTime() - lastConnectionReadNanos < 10_000_000_000L
+                if (fresh && current.pdpContext?.isActive() == true) {
+                    _state.value = current.copy(
+                        localCurrentConnSeconds = current.localCurrentConnSeconds + 1,
+                        localTotalConnSeconds = current.localTotalConnSeconds + 1
                     )
+                } else if (current.connectionFresh && !fresh) {
+                    _state.value = current.copy(connectionFresh = false, error = "数据更新超时，当前显示上次读取结果")
                 }
             }
         }
+    }
+
+    private suspend fun refresh() = coroutineScope {
+        val engineering = async { repository.getEngineeringInfo() }
+        val status = async { repository.getStatusInfo() }
+        val connection = async { repository.getWanPdpContextInfo() }
+        val eng = engineering.await()
+        val statusResult = status.await()
+        val pdpResult = connection.await()
+        val old = _state.value
+        val pdp = if (pdpResult.isSuccess) pdpResult.getOrNull()?.activeContext() else old.pdpContext
+        val fresh = pdpResult.isSuccess && statusResult.isSuccess
+        if (fresh) lastConnectionReadNanos = System.nanoTime()
+        _state.value = old.copy(
+            engineeringInfo = eng.getOrDefault(old.engineeringInfo),
+            statusInfo = statusResult.getOrDefault(old.statusInfo),
+            pdpContext = pdp,
+            networkName = pdpResult.getOrNull()?.networkName ?: old.networkName,
+            isLoading = false,
+            error = if (eng.isFailure || statusResult.isFailure || pdpResult.isFailure)
+                "部分数据读取失败，当前显示上次读取结果" else null,
+            connectionFresh = fresh,
+            localCurrentConnSeconds = if (pdpResult.isSuccess) pdp?.currentConnSeconds?.toLongOrNull() ?: 0 else old.localCurrentConnSeconds,
+            localTotalConnSeconds = if (pdpResult.isSuccess) pdp?.totalConnSeconds?.toLongOrNull() ?: 0 else old.localTotalConnSeconds
+        )
     }
 }

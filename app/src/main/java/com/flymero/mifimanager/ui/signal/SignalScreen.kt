@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -28,8 +27,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.flymero.mifimanager.data.model.LteInfo
+import com.flymero.mifimanager.data.model.withRouterUnit
+import com.flymero.mifimanager.data.model.routerValueOrDash
 import com.flymero.mifimanager.ui.components.CardTitle
 import com.flymero.mifimanager.ui.components.KeyValueRow
+import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 import com.flymero.mifimanager.ui.components.SectionCard
 import com.flymero.mifimanager.ui.components.SectionDivider
 import com.flymero.mifimanager.ui.theme.SignalExcellent
@@ -48,14 +50,15 @@ fun SignalScreen(viewModel: SignalViewModel = hiltViewModel()) {
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
-        ) { CircularProgressIndicator() }
+        ) { MiFiLoadingIndicator() }
         return
     }
 
-    val hasLteData = state.engineeringInfo.lte != null
-    val lte = state.engineeringInfo.lte ?: LteInfo()
-    val score = if (hasLteData) lte.signalScore() else 0
-    val qualityText = if (hasLteData) lte.qualityText(score) else "--"
+    val hasLteData = state.engineeringInfo.sysMode == "17" && state.engineeringInfo.lte != null
+    val lte = state.engineeringInfo.lte?.takeIf { hasLteData } ?: LteInfo()
+    val measuredScore = if (hasLteData) lte.signalScore() else null
+    val score = measuredScore ?: 0
+    val qualityText = measuredScore?.let { lte.qualityText(it) } ?: "暂无信号数据"
     val qualityColor = if (score >= 75) SignalExcellent else Warning
     val qualityContainer = if (score >= 75) AppColors.successContainer() else AppColors.warningContainer()
     val animatedScoreProgress by animateFloatAsState(
@@ -87,6 +90,10 @@ fun SignalScreen(viewModel: SignalViewModel = hiltViewModel()) {
             fontWeight = FontWeight.SemiBold
         )
 
+        state.error?.let { message ->
+            Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        }
+
         SectionCard {
             CardTitle("信号质量")
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -97,7 +104,7 @@ fun SignalScreen(viewModel: SignalViewModel = hiltViewModel()) {
                     color = animatedQualityColor
                 )
                 Text(
-                    text = "综合评分：${score}/100",
+                    text = "参考评分：${measuredScore?.toString() ?: "--"}/100",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -114,13 +121,13 @@ fun SignalScreen(viewModel: SignalViewModel = hiltViewModel()) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SignalMetricCard(
                     label = "RSRP",
-                    value = lte.rsrp.withUnit("dBm"),
+                    value = lte.rsrpDbm().withRouterUnit("dBm"),
                     valueColor = SignalExcellent,
                     modifier = Modifier.weight(1f)
                 )
                 SignalMetricCard(
                     label = "SINR",
-                    value = lte.sinr.withUnit("dB"),
+                    value = lte.sinrDb().withRouterUnit("dB"),
                     valueColor = SignalExcellent,
                     containerColor = animatedQualityContainer,
                     borderColor = animatedQualityContainer,
@@ -128,7 +135,7 @@ fun SignalScreen(viewModel: SignalViewModel = hiltViewModel()) {
                 )
                 SignalMetricCard(
                     label = "RSRQ",
-                    value = lte.rsrq.withUnit("dB"),
+                    value = lte.rsrqDb().withRouterUnit("dB"),
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -138,7 +145,7 @@ fun SignalScreen(viewModel: SignalViewModel = hiltViewModel()) {
             CardTitle("基站信息")
             KeyValueRow("MCC", lte.mcc.orDash())
             SectionDivider()
-            KeyValueRow("MNC", lte.mnc.orDash())
+            KeyValueRow("MNC", lte.formattedMnc())
             SectionDivider()
             KeyValueRow("TAC", lte.tac.orDash())
             SectionDivider()
@@ -155,34 +162,16 @@ fun SignalScreen(viewModel: SignalViewModel = hiltViewModel()) {
             CardTitle("频段信息")
             KeyValueRow("频段", lte.band.toBandText())
             SectionDivider()
-            KeyValueRow("带宽", if (lte.dlBandwidth.isBlank()) "--" else lte.bandwidthMhz())
-            SectionDivider()
             KeyValueRow("下行 EARFCN", lte.dlEuArfcn.orDash())
             SectionDivider()
             KeyValueRow("上行 EARFCN", lte.ulEuArfcn.orDash())
             SectionDivider()
-            KeyValueRow("CQI", lte.cqi.withSuffix(" (0-15)"))
+            KeyValueRow("CQI", lte.cqi.orDash())
             SectionDivider()
-            KeyValueRow("RSSI", lte.rssi.withUnit("dBm"))
+            KeyValueRow("RSSI", lte.rssiDbm().withRouterUnit("dBm"))
             SectionDivider()
             KeyValueRow("发射功率", lte.txPower.withUnit("dBm"))
-            SectionDivider()
-            KeyValueRow("下行吞吐", lte.dlThroughPut.withUnit("Mbps"))
-            SectionDivider()
-            KeyValueRow("上行吞吐", lte.ulThroughPut.withUnit("Mbps"))
-        }
 
-        if (lte.mainRsrp.isNotBlank() || lte.diversityRsrp.isNotBlank()) {
-            SectionCard {
-                CardTitle("双天线 (MIMO)")
-                KeyValueRow("主天线 RSRP", if (lte.mainRsrp.isNotBlank()) "-${lte.mainRsrp} dBm" else "--")
-                SectionDivider()
-                KeyValueRow("分集 RSRP", if (lte.diversityRsrp.isNotBlank()) "-${lte.diversityRsrp} dBm" else "--")
-                SectionDivider()
-                KeyValueRow("主天线 RSRQ", if (lte.mainRsrq.isNotBlank()) "-${lte.mainRsrq} dB" else "--")
-                SectionDivider()
-                KeyValueRow("分集 RSRQ", if (lte.diversityRsrq.isNotBlank()) "-${lte.diversityRsrq} dB" else "--")
-            }
         }
 
         state.pdpContext?.let { pdp ->
@@ -244,30 +233,6 @@ private fun SignalMetricCard(
     }
 }
 
-private fun LteInfo.signalScore(): Int {
-    val rsrpScore = when (rsrp.toIntOrNull()?.let { -it } ?: 140) {
-        in 0..80 -> 40
-        in 81..90 -> 34
-        in 91..100 -> 28
-        in 101..110 -> 20
-        in 111..120 -> 12
-        else -> 6
-    }
-    val sinrScore = when (sinr.toIntOrNull() ?: -10) {
-        in 20..100 -> 35
-        in 13..19 -> 28
-        in 0..12 -> 18
-        else -> 8
-    }
-    val rsrqScore = when (rsrq.toIntOrNull()?.let { -it } ?: 20) {
-        in 0..8 -> 25
-        in 9..11 -> 20
-        in 12..15 -> 12
-        else -> 6
-    }
-    return (rsrpScore + sinrScore + rsrqScore).coerceIn(0, 100)
-}
-
 private fun LteInfo.qualityText(score: Int): String = when {
     score >= 80 -> "优秀"
     score >= 65 -> "良好"
@@ -275,7 +240,7 @@ private fun LteInfo.qualityText(score: Int): String = when {
     else -> "较弱"
 }
 
-private fun String.orDash(): String = ifBlank { "--" }
+private fun String.orDash(): String = routerValueOrDash()
 
 private fun String.withUnit(unit: String): String =
     ifBlank { "--" }.let { value -> if (value == "--") value else "$value $unit" }

@@ -12,6 +12,17 @@ data class WanInfo(
     @SerializedName("Roaming_disable_auto_dial") val roamingDisableAutoDial: String = "",
     @SerializedName("mtu") val mtu: String = ""
 ) {
+    fun supportedNetworkModes(): Set<String> = when (nwModeDefault) {
+        "1" -> setOf("1", "2", "3", "8", "4", "5", "6", "7")
+        "3" -> setOf("2", "3", "5")
+        "8" -> setOf("2", "8", "6")
+        "4" -> setOf("5", "4", "6")
+        "2" -> setOf("2")
+        "5" -> setOf("5")
+        "6" -> setOf("6")
+        "7" -> setOf("7")
+        else -> emptySet()
+    }
     fun networkModeName(): String = when (nwMode) {
         "1" -> "自动"
         "2" -> "仅 4G"

@@ -132,6 +132,7 @@ fun KeyValueRow(
             ) {
                 onCopy?.let {
                     IconButton(
+                        shapes = IconButtonDefaults.shapes(),
                         onClick = it,
                         modifier = Modifier.size(28.dp),
                         colors = IconButtonDefaults.iconButtonColors(
@@ -400,6 +401,7 @@ fun DeviceListItem(
             if (menuItems.isNotEmpty()) {
                 Box {
                     IconButton(
+                        shapes = IconButtonDefaults.shapes(),
                         onClick = { expanded = true },
                         colors = IconButtonDefaults.iconButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)

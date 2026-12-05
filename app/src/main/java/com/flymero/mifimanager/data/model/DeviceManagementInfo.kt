@@ -17,14 +17,7 @@ data class ConnectedDevice(
     @SerializedName("conn_time") val connTime: String = ""
 ) {
     fun decodedName(): String {
-        val trimmed = name.trim()
-        if (trimmed.isEmpty()) return mac
-        return try {
-            trimmed.split("  ").filter { it.isNotEmpty() }
-                .map { it.trim().toInt(16).toChar() }.joinToString("")
-        } catch (e: Exception) {
-            trimmed
-        }
+        return decodeRouterText(name).ifBlank { mac }
     }
 }
 
@@ -49,14 +42,7 @@ data class ClientDevice(
     fun isOnline(): Boolean = status == "1"
 
     fun decodedName(): String {
-        val trimmed = name.trim()
-        if (trimmed.isEmpty()) return mac
-        return try {
-            trimmed.split("  ").filter { it.isNotEmpty() }
-                .map { it.trim().toInt(16).toChar() }.joinToString("")
-        } catch (e: Exception) {
-            trimmed
-        }
+        return decodeRouterText(name).ifBlank { mac }
     }
 
     fun statusText(): String = when (status) {

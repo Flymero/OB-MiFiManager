@@ -51,7 +51,7 @@ class InternetAuthViewModel @Inject constructor(
 
     fun sendSms(phoneNum: String, mac: String) {
         if (phoneNum.isBlank()) {
-            _state.value = _state.value.copy(verifyingMac = mac, smsSent = false)
+            _state.value = _state.value.copy(verifyingMac = mac, verifyingPhone = "", smsSent = false)
             return
         }
         viewModelScope.launch {
@@ -72,6 +72,7 @@ class InternetAuthViewModel @Inject constructor(
     }
 
     fun verifyCode(mac: String, code: String) {
+        if (!_state.value.smsSent || _state.value.verifyingMac != mac || _state.value.verifyingPhone.isBlank()) return
         viewModelScope.launch {
             val phoneNum = _state.value.verifyingPhone
             val result = repository.verifySmsAuth(phoneNum, mac, code)
@@ -96,6 +97,6 @@ class InternetAuthViewModel @Inject constructor(
     }
 
     fun cancelVerify() {
-        _state.value = _state.value.copy(smsSent = false, verifyingMac = null)
+        _state.value = _state.value.copy(smsSent = false, verifyingMac = null, verifyingPhone = "")
     }
 }

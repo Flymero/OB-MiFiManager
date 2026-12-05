@@ -108,6 +108,16 @@ fun MiFiNavHost() {
     val startDestination = if (shouldAutoLogin) "dashboard" else "login"
 
     val isLoginRoute = currentBaseRoute?.startsWith("login") == true
+    val sessionViewModel: SessionViewModel = hiltViewModel()
+    val sessionExpired by sessionViewModel.expired.collectAsState()
+    LaunchedEffect(sessionExpired, currentBaseRoute) {
+        if (sessionExpired && currentBaseRoute != null && !isLoginRoute) {
+            navController.navigate("login?fromLogout=true") {
+                popUpTo(0) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
     val fullScreenRoutes = setOf(PLAN_DETAIL_ROUTE)
     val showBottomBar = currentBaseRoute != null && !isLoginRoute && currentBaseRoute !in fullScreenRoutes
 
@@ -281,8 +291,8 @@ fun MiFiNavHost() {
                     onOpenPlanDetail = { navController.navigate(PLAN_DETAIL_ROUTE) }
                 )
             }
-            composable(PLAN_DETAIL_ROUTE) {
-                val dashboardBackStackEntry = remember(navController) {
+            composable(PLAN_DETAIL_ROUTE) { backStackEntry ->
+                val dashboardBackStackEntry = remember(navController, backStackEntry) {
                     navController.getBackStackEntry("dashboard")
                 }
                 val dashboardViewModel: DashboardViewModel = hiltViewModel(dashboardBackStackEntry)

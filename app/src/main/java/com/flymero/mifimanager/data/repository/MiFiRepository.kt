@@ -2,14 +2,18 @@ package com.flymero.mifimanager.data.repository
 
 import com.flymero.mifimanager.data.api.DigestAuthInterceptor
 import com.flymero.mifimanager.data.api.MiFiApi
+import com.flymero.mifimanager.data.api.RouterProtocol
+import com.flymero.mifimanager.data.api.routerCall
 import com.flymero.mifimanager.data.local.DataStoreHelper
 import com.flymero.mifimanager.data.model.*
 import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.security.MessageDigest
 import javax.inject.Inject
@@ -28,8 +32,10 @@ class MiFiRepository @Inject constructor(
     }
 
     private val gson = Gson()
+    val sessionExpired get() = digestAuthInterceptor.sessionExpired
 
     suspend fun login(username: String, password: String): Boolean = withContext(Dispatchers.IO) {
+        digestAuthInterceptor.clearCredentials()
         try {
             val challengeRequest = Request.Builder()
                 .url("http://192.168.1.1/login.cgi")
@@ -50,19 +56,24 @@ class MiFiRepository @Inject constructor(
             val nc = "00000001"
             val cnonce = generateCnonce()
 
-            val ha1 = md5("$username:$realm:$password")
+            val encodedUsername = RouterProtocol.encodeCredential(username)
+            val encodedPassword = RouterProtocol.encodeCredential(password)
+            val ha1 = md5("$encodedUsername:$realm:$encodedPassword")
             val ha2 = md5("GET:$LOGIN_DIGEST_URI")
             val response = md5("$ha1:$nonce:$nc:$cnonce:$qop:$ha2")
 
-            val loginUrl = "http://192.168.1.1/login.cgi?Action=Digest" +
-                "&username=$username&realm=$realm&nonce=$nonce" +
-                "&response=$response&qop=$qop&cnonce=$cnonce&temp=marvell" +
-                "&_=${System.currentTimeMillis()}"
+            val loginUrl = "http://192.168.1.1/login.cgi".toHttpUrl().newBuilder()
+                .addQueryParameter("Action", "Digest")
+                .addEncodedQueryParameter("username", encodedUsername)
+                .addQueryParameter("realm", realm).addQueryParameter("nonce", nonce)
+                .addQueryParameter("response", response).addQueryParameter("qop", qop)
+                .addQueryParameter("cnonce", cnonce).addQueryParameter("temp", "marvell")
+                .addQueryParameter("_", System.currentTimeMillis().toString()).build()
 
             val authCnonce = generateCnonce()
             val authHa2 = md5("GET:$XML_ACTION_DIGEST_URI")
             val authResponse = md5("$ha1:$nonce:$nc:$authCnonce:$qop:$authHa2")
-            val authValue = "Digest username=\"$username\", realm=\"$realm\", " +
+            val authValue = "Digest username=\"$encodedUsername\", realm=\"$realm\", " +
                 "nonce=\"$nonce\", uri=\"$XML_ACTION_DIGEST_URI\", response=\"$authResponse\", " +
                 "qop=$qop, nc=$nc, cnonce=\"$authCnonce\""
 
@@ -74,14 +85,14 @@ class MiFiRepository @Inject constructor(
                 .followRedirects(false)
                 .build()
                 .newCall(loginRequest).execute()
-            loginResponse.close()
-
-            val success = loginResponse.code == 200
+            val success = loginResponse.use { RouterProtocol.loginSucceeded(it.code, it.body?.string().orEmpty()) }
             if (success) {
                 digestAuthInterceptor.updateCredentials(username, password)
                 digestAuthInterceptor.updateNonce(realm, nonce, qop, nextNonceCount = 2)
-            }
+            } else digestAuthInterceptor.clearCredentials()
             success
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             false
         }
@@ -107,26 +118,26 @@ class MiFiRepository @Inject constructor(
         return digest.digest(input.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
-    suspend fun getHomepageInfo(): Result<HomepageInfo> = runCatching { api.getHomepageInfo() }
-    suspend fun getStatusInfo(): Result<StatusInfo> = runCatching { api.getStatusInfo() }
-    suspend fun getEngineeringInfo(): Result<EngineeringInfo> = runCatching { api.getEngineeringInfo() }
-    suspend fun getWlanInfo(): Result<WlanInfo> = runCatching { api.getWlanInfo() }
-    suspend fun getWlanSecurityInfo(): Result<WlanSecurityInfo> = runCatching { api.getWlanSecurityInfo() }
-    suspend fun getWanInfo(): Result<WanInfo> = runCatching { api.getWanInfo() }
-    suspend fun getWanPdpContextInfo(): Result<WanPdpContextInfo> = runCatching { api.getWanPdpContextInfo() }
-    suspend fun getApnProfileInfo(): Result<ApnProfileInfo> = runCatching { api.getApnProfileInfo() }
-    suspend fun getDeviceManagementInfo(): Result<DeviceManagementInfo> = runCatching { api.getDeviceManagementInfo() }
-    suspend fun getDhcpInfo(): Result<DhcpInfo> = runCatching { api.getDhcpInfo() }
-    suspend fun getLoginInfo(): Result<LoginInfo> = runCatching { api.getLoginInfo() }
-    suspend fun getFirmwareInfo(): Result<FirmwareInfo> = runCatching { api.getFirmwareInfo() }
-    suspend fun getCustomFwInfo(): Result<CustomFwInfo> = runCatching { api.getCustomFwInfo() }
-    suspend fun getWlanMacFiltersInfo(): Result<WlanMacFiltersInfo> = runCatching { api.getWlanMacFiltersInfo() }
-    suspend fun getWlanWpsInfo(): Result<WpsInfo> = runCatching { api.getWlanWpsInfo() }
-    suspend fun getAccountManagementInfo(): Result<AccountManagementInfo> = runCatching { api.getAccountManagementInfo() }
-    suspend fun getStatisticsInfo(): Result<StatisticsInfo> = runCatching { api.getStatisticsInfo() }
-    suspend fun getSimInfo(): Result<SimInfo> = runCatching { api.getSimInfo() }
-    suspend fun getSmsAuthTerminalList(): Result<SmsAuthTerminalList> = runCatching { api.getSmsAuthTerminalList() }
-    suspend fun logout(): Result<Unit> = runCatching {
+    suspend fun getHomepageInfo(): Result<HomepageInfo> = routerCall { api.getHomepageInfo() }
+    suspend fun getStatusInfo(): Result<StatusInfo> = routerCall { api.getStatusInfo() }
+    suspend fun getEngineeringInfo(): Result<EngineeringInfo> = routerCall { api.getEngineeringInfo() }
+    suspend fun getWlanInfo(): Result<WlanInfo> = routerCall { api.getWlanInfo() }
+    suspend fun getWlanSecurityInfo(): Result<WlanSecurityInfo> = routerCall { api.getWlanSecurityInfo() }
+    suspend fun getWanInfo(): Result<WanInfo> = routerCall { api.getWanInfo() }
+    suspend fun getWanPdpContextInfo(): Result<WanPdpContextInfo> = routerCall { api.getWanPdpContextInfo() }
+    suspend fun getApnProfileInfo(): Result<ApnProfileInfo> = routerCall { api.getApnProfileInfo() }
+    suspend fun getDeviceManagementInfo(): Result<DeviceManagementInfo> = routerCall { api.getDeviceManagementInfo() }
+    suspend fun getDhcpInfo(): Result<DhcpInfo> = routerCall { api.getDhcpInfo() }
+    suspend fun getLoginInfo(): Result<LoginInfo> = routerCall { api.getLoginInfo() }
+    suspend fun getFirmwareInfo(): Result<FirmwareInfo> = routerCall { api.getFirmwareInfo() }
+    suspend fun getCustomFwInfo(): Result<CustomFwInfo> = routerCall { api.getCustomFwInfo() }
+    suspend fun getWlanMacFiltersInfo(): Result<WlanMacFiltersInfo> = routerCall { api.getWlanMacFiltersInfo() }
+    suspend fun getWlanWpsInfo(): Result<WpsInfo> = routerCall { api.getWlanWpsInfo() }
+    suspend fun getAccountManagementInfo(): Result<AccountManagementInfo> = routerCall { api.getAccountManagementInfo() }
+    suspend fun getStatisticsInfo(): Result<StatisticsInfo> = routerCall { api.getStatisticsInfo() }
+    suspend fun getSimInfo(): Result<SimInfo> = routerCall { api.getSimInfo() }
+    suspend fun getSmsAuthTerminalList(): Result<SmsAuthTerminalList> = routerCall { api.getSmsAuthTerminalList() }
+    suspend fun logout(): Result<Unit> = routerCall {
         try {
             api.logout()
         } finally {
@@ -139,66 +150,47 @@ class MiFiRepository @Inject constructor(
     }
 
     suspend fun setWlanSecurity(data: Map<String, Any>): Result<ApiResult> =
-        runCatching { api.setWlanSecurity(jsonBody(data)) }
+        routerCall { api.setWlanSecurity(jsonBody(data)) }
 
     suspend fun setWlan(data: Map<String, Any>): Result<ApiResult> =
-        runCatching { api.setWlan(jsonBody(data)) }
+        routerCall { api.setWlan(jsonBody(data)) }
 
     suspend fun setWan(data: Map<String, Any>): Result<ApiResult> =
-        runCatching { api.setWan(jsonBody(data)) }
+        routerCall { api.setWan(jsonBody(data)) }
 
     suspend fun setDeviceManagement(data: Map<String, Any>): Result<ApiResult> =
-        runCatching { api.setDeviceManagement(jsonBody(data)) }
+        routerCall { api.setDeviceManagement(jsonBody(data)) }
 
     suspend fun setAccountManagement(data: Map<String, Any>): Result<ApiResult> =
-        runCatching { api.setAccountManagement(jsonBody(data)) }
+        routerCall { api.setAccountManagement(jsonBody(data)) }
 
     suspend fun setLan(data: Map<String, Any>): Result<ApiResult> =
-        runCatching { api.setLan(jsonBody(data)) }
+        routerCall { api.setLan(jsonBody(data)) }
 
     suspend fun setWlanMacFilters(data: Map<String, Any>): Result<ApiResult> =
-        runCatching { api.setWlanMacFilters(jsonBody(data)) }
+        routerCall { api.setWlanMacFilters(jsonBody(data)) }
 
     suspend fun setStatistics(data: Map<String, Any>): Result<ApiResult> =
-        runCatching { api.setStatistics(jsonBody(data)) }
+        routerCall { api.setStatistics(jsonBody(data)) }
 
     suspend fun setCustomFw(data: Map<String, Any>): Result<ApiResult> =
-        runCatching { api.setCustomFw(jsonBody(data)) }
+        routerCall { api.setCustomFw(jsonBody(data)) }
 
-    suspend fun restartDevice(): Result<Boolean> = withContext(Dispatchers.IO) {
-        try {
-            api.restartDevice()
-            Result.success(true)
-        } catch (e: java.net.SocketException) {
-            Result.success(true)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+    suspend fun restartDevice(): Result<Boolean> = routerCall { api.restartDevice(); true }
 
-    suspend fun restoreFactory(): Result<Boolean> = withContext(Dispatchers.IO) {
-        try {
-            api.restoreFactory()
-            Result.success(true)
-        } catch (e: java.net.SocketException) {
-            Result.success(true)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+    suspend fun restoreFactory(): Result<Boolean> = routerCall { api.restoreFactory(); true }
 
     suspend fun blockDevice(mac: String): Result<ApiResult> =
-        runCatching { api.setDeviceManagement(jsonBody(mapOf("action" to "2", "mac" to mac))) }
+        routerCall { api.setDeviceManagement(jsonBody(mapOf("action" to "2", "mac" to mac))) }
 
     suspend fun unblockDevice(mac: String): Result<ApiResult> =
-        runCatching { api.setDeviceManagement(jsonBody(mapOf("action" to "3", "mac" to mac))) }
+        routerCall { api.setDeviceManagement(jsonBody(mapOf("action" to "3", "mac" to mac))) }
 
     suspend fun toggleCellular(connect: Boolean): Result<ApiResult> =
-        runCatching {
+        routerCall {
             if (connect) {
                 api.setWan(jsonBody(mapOf(
-                    "connect_disconnect" to "cellular",
-                    "connect_mode" to "0"
+                    "connect_disconnect" to "cellular"
                 )))
             } else {
                 api.setWan(jsonBody(mapOf(
@@ -208,36 +200,46 @@ class MiFiRepository @Inject constructor(
         }
 
     suspend fun sendSmsAuth(phoneNum: String, mac: String): Result<SmsAuthResult> =
-        runCatching { api.smsAuthSendSms(jsonBody(mapOf("phoneNum" to phoneNum, "mac" to mac))) }
+        routerCall { api.smsAuthSendSms(jsonBody(mapOf("phoneNum" to phoneNum, "mac" to mac))) }
 
     suspend fun verifySmsAuth(phoneNum: String, mac: String, code: String): Result<SmsAuthResult> =
-        runCatching {
+        routerCall {
             api.smsAuthVerify(jsonBody(mapOf(
                 "phoneNum" to phoneNum, "mac" to mac, "verifyCode" to code
             )))
         }
 
     suspend fun setSimConfig(switchMode: String, soleSimId: String? = null): Result<ApiResult> =
-        runCatching {
+        routerCall {
             val data = mutableMapOf<String, Any>("switch_mode" to switchMode)
             if (soleSimId != null) data["sole_sim_id"] = soleSimId
             api.setSimConfig(jsonBody(data))
         }
 
     suspend fun clearTrafficStats(): Result<ApiResult> =
-        runCatching { api.setStatistics(jsonBody(mapOf("reset" to "1"))) }
+        routerCall { api.setStatistics(jsonBody(mapOf("reset" to "1"))) }
 
-    suspend fun setMacBlacklistEnabled(currentInfo: WlanMacFiltersInfo, enabled: Boolean): Result<ApiResult> =
-        setWlanMacFilters(
+    suspend fun setMacBlacklistEnabled(currentInfo: WlanMacFiltersInfo, enabled: Boolean): Result<ApiResult> {
+        if (!currentInfo.isBlacklistMode()) return Result.failure(IllegalStateException("当前不是黑名单模式，请先在管理页确认过滤模式"))
+        if (enabled && !RouterValidation.isMac(currentInfo.currentDeviceMac))
+            return Result.failure(IllegalStateException("无法识别当前设备，请刷新后重试"))
+        if (enabled && currentInfo.denyList.any { normalizeMacAddress(it.mac) == currentInfo.normalizedCurrentDeviceMac() })
+            return Result.failure(IllegalArgumentException("黑名单包含当前设备，不能启用"))
+        return setWlanMacFilters(
             linkedMapOf(
                 "enable" to if (enabled) "1" else "0",
                 "mode" to "2",
                 "deny_list" to currentInfo.blacklistEntries().map { mapOf("mac" to it.mac) }
             )
         )
+    }
 
     suspend fun addMacToBlacklist(currentInfo: WlanMacFiltersInfo, mac: String): Result<ApiResult> {
+        if (!currentInfo.isBlacklistMode()) return Result.failure(IllegalStateException("当前不是黑名单模式"))
+        if (!RouterValidation.isMac(mac)) return Result.failure(IllegalArgumentException("MAC 地址无效"))
         val normalizedMac = normalizeMacAddress(mac)
+        if (normalizedMac == currentInfo.normalizedCurrentDeviceMac())
+            return Result.failure(IllegalArgumentException("不能将当前设备加入黑名单"))
         val entries = currentInfo.blacklistEntries().map { it.mac.uppercase() }.toMutableList()
         if (entries.any { it.equals(normalizedMac, ignoreCase = true) }) {
             return Result.success(ApiResult(result = "success"))
@@ -253,6 +255,7 @@ class MiFiRepository @Inject constructor(
     }
 
     suspend fun removeMacFromBlacklist(currentInfo: WlanMacFiltersInfo, index: Int): Result<ApiResult> {
+        if (!currentInfo.isBlacklistMode()) return Result.failure(IllegalStateException("当前不是黑名单模式"))
         val entry = currentInfo.blacklistEntries().getOrNull(index)
             ?: return Result.failure(IllegalArgumentException("Invalid blacklist index"))
         val deleteIndex = entry.index.ifBlank { index.toString() }
@@ -265,15 +268,22 @@ class MiFiRepository @Inject constructor(
         )
     }
 
-    suspend fun changePassword(username: String, newPassword: String): Result<ApiResult> =
-        runCatching {
-            api.setAccountManagement(jsonBody(mapOf(
+    suspend fun changePassword(newPassword: String): Result<ApiResult> =
+        routerCall {
+            val username = digestAuthInterceptor.currentUsername()
+            require(username.isNotBlank()) { "无法确定当前账号，请重新登录" }
+            val result = api.setAccountManagement(jsonBody(mapOf(
                 "account_action" to "1",
                 "router_user_list" to listOf(mapOf(
                     "username" to encodeValue(username),
                     "password" to encodeValue(newPassword)
                 ))
             )))
+            if (result.isSuccess) {
+                digestAuthInterceptor.clearCredentials()
+                dataStore.clearLoginCredentials()
+            }
+            result
         }
 
     suspend fun saveWifiSecurity(
@@ -282,7 +292,8 @@ class MiFiRepository @Inject constructor(
         password: String,
         mode: String,
         ssidBroadcast: Boolean
-    ): Result<ApiResult> = runCatching {
+    ): Result<ApiResult> = routerCall {
+        RouterValidation.wifiSecurityError(currentSecurityInfo, ssid, password, mode)?.let { throw IllegalArgumentException(it) }
         val data = linkedMapOf<String, Any>(
             "ssid" to currentSecurityInfo.encodeSsid(ssid),
             "ssid_bcast" to if (ssidBroadcast) "1" else "0",
@@ -325,7 +336,7 @@ class MiFiRepository @Inject constructor(
         channel: String = currentWlanInfo.channel,
         bandwidth: String = currentWlanInfo.bandwidth,
         maxClients: String = currentWlanInfo.maxClients
-    ): Result<ApiResult> = runCatching {
+    ): Result<ApiResult> = routerCall {
         val data = linkedMapOf<String, Any>(
             "wlan_enable" to if (wlanEnable) "1" else "0",
             "rf_band" to currentWlanInfo.rfBand,
@@ -349,7 +360,7 @@ class MiFiRepository @Inject constructor(
             )
         )
 
-    suspend fun setNetworkMode(currentWanInfo: WanInfo, mode: String): Result<ApiResult> = runCatching {
+    suspend fun setNetworkMode(currentWanInfo: WanInfo, mode: String): Result<ApiResult> = routerCall {
         val data = linkedMapOf<String, Any>(
             "NW_mode" to mode,
             "NW_mode_action" to "1"
@@ -387,7 +398,7 @@ class MiFiRepository @Inject constructor(
         authType: String,
         username: String,
         password: String
-    ): Result<ApiResult> = runCatching {
+    ): Result<ApiResult> = routerCall {
         val existing = currentInfo.profileList.firstOrNull { it.profileName == profileName }
         val profile = apnProfilePayload(
             profileName = profileName,
@@ -402,9 +413,9 @@ class MiFiRepository @Inject constructor(
         api.setWan(jsonBody(linkedMapOf("profile_list" to listOf(profile))))
     }
 
-    suspend fun setDefaultApn(currentInfo: ApnProfileInfo, profileName: String): Result<ApiResult> = runCatching {
+    suspend fun setDefaultApn(currentInfo: ApnProfileInfo, profileName: String): Result<ApiResult> = routerCall {
         val selected = currentInfo.profileList.firstOrNull { it.profileName == profileName }
-            ?: return@runCatching ApiResult()
+            ?: return@routerCall ApiResult()
         val current = currentInfo.profileList.firstOrNull { it.isEnabled() }
         val profiles = mutableListOf<Map<String, Any>>()
         profiles += apnProfilePayload(
@@ -464,7 +475,7 @@ class MiFiRepository @Inject constructor(
         "paswd4g" to password
     )
 
-    private fun encodeValue(value: String): String = java.net.URLEncoder.encode(value, Charsets.UTF_8.name())
+    private fun encodeValue(value: String): String = RouterProtocol.encodeCredential(value)
 
     private fun normalizeMacAddress(value: String): String =
         value.trim().replace('-', ':').uppercase()

@@ -5,7 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.flymero.mifimanager.data.model.StatisticsInfo
 import com.flymero.mifimanager.data.repository.MiFiRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -25,16 +25,11 @@ class TrafficViewModel @Inject constructor(
     private val _state = MutableStateFlow(TrafficState())
     val state: StateFlow<TrafficState> = _state
 
-    init {
-        startPolling()
-    }
-
-    private fun startPolling() {
-        viewModelScope.launch {
-            while (true) {
-                refresh()
-                delay(3000)
-            }
+    private var polling: Job? = null
+    fun setActive(active: Boolean) {
+        polling?.cancel()
+        if (active) polling = viewModelScope.launch {
+            while (isActive) { refresh(); delay(15_000) }
         }
     }
 

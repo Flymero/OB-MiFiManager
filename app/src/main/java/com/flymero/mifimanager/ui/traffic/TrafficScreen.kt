@@ -26,6 +26,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.flymero.mifimanager.ui.components.PageActivityEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -41,6 +42,7 @@ import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 @Composable
 fun TrafficScreen(viewModel: TrafficViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsState()
+    PageActivityEffect(onActive = viewModel::setActive)
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(state.actionResult) {

@@ -19,14 +19,11 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.MoneyOff
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -67,9 +64,7 @@ fun PlanScreen(viewModel: PlanViewModel = hiltViewModel()) {
         ) {
             Text(text = state.error!!, color = MaterialTheme.colorScheme.error)
             Spacer(modifier = Modifier.height(16.dp))
-            IconButton(shapes = IconButtonDefaults.shapes(), onClick = { viewModel.refresh() }) {
-                Icon(Icons.Default.Refresh, contentDescription = "重试")
-            }
+
         }
         return
     }
@@ -94,9 +89,7 @@ fun PlanScreen(viewModel: PlanViewModel = hiltViewModel()) {
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold
             )
-            IconButton(shapes = IconButtonDefaults.shapes(), onClick = { viewModel.refresh() }) {
-                Icon(Icons.Default.Refresh, contentDescription = "刷新")
-            }
+
         }
 
         Card(
@@ -124,6 +117,7 @@ fun PlanScreen(viewModel: PlanViewModel = hiltViewModel()) {
 
                 LinearWavyProgressIndicator(
                     progress = { plan.usagePercent() / 100f },
+                    amplitude = { 1f },
                     modifier = Modifier.fillMaxWidth(),
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.2f),

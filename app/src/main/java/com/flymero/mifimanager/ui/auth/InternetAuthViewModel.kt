@@ -14,6 +14,7 @@ import javax.inject.Inject
 data class InternetAuthState(
     val terminals: List<SmsAuthTerminal> = emptyList(),
     val isLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
     val error: String? = null,
     val actionResult: String? = null,
     val smsSent: Boolean = false,
@@ -32,7 +33,10 @@ class InternetAuthViewModel @Inject constructor(
     init { refresh() }
 
     fun refresh() {
+        if (_state.value.isRefreshing || _state.value.smsSent) return
+        _state.value = _state.value.copy(isRefreshing = true)
         viewModelScope.launch {
+          try {
             val result = repository.getSmsAuthTerminalList()
             if (result.isSuccess) {
                 _state.value = _state.value.copy(
@@ -46,6 +50,7 @@ class InternetAuthViewModel @Inject constructor(
                     error = "上网认证功能不可用"
                 )
             }
+          } finally { _state.value = _state.value.copy(isRefreshing = false) }
         }
     }
 

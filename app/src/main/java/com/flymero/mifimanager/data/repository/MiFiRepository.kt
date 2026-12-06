@@ -7,6 +7,17 @@ import com.flymero.mifimanager.data.api.routerCall
 import com.flymero.mifimanager.data.local.DataStoreHelper
 import com.flymero.mifimanager.data.model.*
 import com.google.gson.Gson
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
@@ -33,6 +44,47 @@ class MiFiRepository @Inject constructor(
 
     private val gson = Gson()
     val sessionExpired get() = digestAuthInterceptor.sessionExpired
+    val sessionScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+    val foreground = MutableStateFlow(true)
+    val operations by lazy { OperationTracker(sessionScope, foreground, android.os.SystemClock::elapsedRealtime) }
+    private val snapshots = ConcurrentHashMap<String, Any>()
+    @Suppress("UNCHECKED_CAST") fun <T> snapshot(key: String): T? = snapshots["$sessionGeneration:$key"] as? T
+    fun saveSnapshot(key: String, value: Any, token: Long = sessionGeneration) { if (token == sessionGeneration) snapshots["$token:$key"] = value }
+    fun setForeground(value: Boolean) { foreground.value = value }
+    @Volatile private var sessionGeneration = 0L
+    val generation get() = sessionGeneration
+    private val mutation = java.util.concurrent.atomic.AtomicLong(0)
+    private val nextMutation = java.util.concurrent.atomic.AtomicLong(0)
+    val mutationBusy get() = mutation.get() != 0L
+    fun claimMutation(): Long? {
+        val token = nextMutation.incrementAndGet()
+        return token.takeIf { mutation.compareAndSet(0, it) }
+    }
+    fun releaseMutation(token: Long?) { if (token != null) mutation.compareAndSet(token, 0) }
+    suspend fun invalidateSessionData() = clearSessionState()
+    suspend fun endSession() { clearSessionState(); digestAuthInterceptor.clearCredentials() }
+    private val planStore by lazy { SharedPlanStore(sessionScope, { "$sessionGeneration:${dataStore.getRechargeNo()}".takeIf { dataStore.getRechargeNo().isNotBlank() }.orEmpty() }) { queryPlanInfo() } }
+    val planState get() = planStore.state
+    suspend fun ensurePlanInfo() = planStore.load()
+    private suspend fun clearSessionState() = withContext(NonCancellable + Dispatchers.Main.immediate) {
+        sessionGeneration++
+        operations.reset()
+        mutation.set(0)
+        readMutex.withLock { reads.values.forEach { it.cancel() }; reads.clear() }
+        snapshots.clear()
+        planStore.reset()
+    }
+    private val readMutex = Mutex()
+    private val reads = mutableMapOf<String, Deferred<Any>>()
+    @Suppress("UNCHECKED_CAST")
+    private suspend fun <T : Any> sharedRead(key: String, block: suspend () -> T): T {
+        val generation = sessionGeneration
+        val requestKey = "$generation:$key"
+        val flight = readMutex.withLock {
+            reads[requestKey]?.takeIf { it.isActive } ?: sessionScope.async { block() }.also { reads[requestKey] = it }
+        }
+        return flight.await() as T
+    }
 
     suspend fun login(username: String, password: String): Boolean = withContext(Dispatchers.IO) {
         digestAuthInterceptor.clearCredentials()
@@ -87,6 +139,7 @@ class MiFiRepository @Inject constructor(
                 .newCall(loginRequest).execute()
             val success = loginResponse.use { RouterProtocol.loginSucceeded(it.code, it.body?.string().orEmpty()) }
             if (success) {
+                clearSessionState()
                 digestAuthInterceptor.updateCredentials(username, password)
                 digestAuthInterceptor.updateNonce(realm, nonce, qop, nextNonceCount = 2)
             } else digestAuthInterceptor.clearCredentials()
@@ -118,13 +171,13 @@ class MiFiRepository @Inject constructor(
         return digest.digest(input.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
-    suspend fun getHomepageInfo(): Result<HomepageInfo> = routerCall { api.getHomepageInfo() }
-    suspend fun getStatusInfo(): Result<StatusInfo> = routerCall { api.getStatusInfo() }
-    suspend fun getEngineeringInfo(): Result<EngineeringInfo> = routerCall { api.getEngineeringInfo() }
+    suspend fun getHomepageInfo(): Result<HomepageInfo> = sharedRead("getHomepageInfo") { routerCall { api.getHomepageInfo() } }
+    suspend fun getStatusInfo(): Result<StatusInfo> = sharedRead("getStatusInfo") { routerCall { api.getStatusInfo() } }
+    suspend fun getEngineeringInfo(): Result<EngineeringInfo> = sharedRead("getEngineeringInfo") { routerCall { api.getEngineeringInfo() } }
     suspend fun getWlanInfo(): Result<WlanInfo> = routerCall { api.getWlanInfo() }
     suspend fun getWlanSecurityInfo(): Result<WlanSecurityInfo> = routerCall { api.getWlanSecurityInfo() }
     suspend fun getWanInfo(): Result<WanInfo> = routerCall { api.getWanInfo() }
-    suspend fun getWanPdpContextInfo(): Result<WanPdpContextInfo> = routerCall { api.getWanPdpContextInfo() }
+    suspend fun getWanPdpContextInfo(): Result<WanPdpContextInfo> = sharedRead("getWanPdpContextInfo") { routerCall { api.getWanPdpContextInfo() } }
     suspend fun getApnProfileInfo(): Result<ApnProfileInfo> = routerCall { api.getApnProfileInfo() }
     suspend fun getDeviceManagementInfo(): Result<DeviceManagementInfo> = routerCall { api.getDeviceManagementInfo() }
     suspend fun getDhcpInfo(): Result<DhcpInfo> = routerCall { api.getDhcpInfo() }
@@ -134,10 +187,11 @@ class MiFiRepository @Inject constructor(
     suspend fun getWlanMacFiltersInfo(): Result<WlanMacFiltersInfo> = routerCall { api.getWlanMacFiltersInfo() }
     suspend fun getWlanWpsInfo(): Result<WpsInfo> = routerCall { api.getWlanWpsInfo() }
     suspend fun getAccountManagementInfo(): Result<AccountManagementInfo> = routerCall { api.getAccountManagementInfo() }
-    suspend fun getStatisticsInfo(): Result<StatisticsInfo> = routerCall { api.getStatisticsInfo() }
+    suspend fun getStatisticsInfo(): Result<StatisticsInfo> = sharedRead("getStatisticsInfo") { routerCall { api.getStatisticsInfo() } }
     suspend fun getSimInfo(): Result<SimInfo> = routerCall { api.getSimInfo() }
     suspend fun getSmsAuthTerminalList(): Result<SmsAuthTerminalList> = routerCall { api.getSmsAuthTerminalList() }
     suspend fun logout(): Result<Unit> = routerCall {
+        clearSessionState()
         try {
             api.logout()
         } finally {
@@ -568,7 +622,7 @@ class MiFiRepository @Inject constructor(
         gson.toJson(mapOf("dev_no" to rechargeNo))
             .toRequestBody("application/json".toMediaType())
 
-    private fun makePlanRequest(url: String, body: okhttp3.RequestBody): String {
+    private suspend fun makePlanRequest(url: String, body: okhttp3.RequestBody): String {
         var requestUrl = url
         var redirectCount = 0
 
@@ -582,7 +636,7 @@ class MiFiRepository @Inject constructor(
                 .followRedirects(false)
                 .build()
                 .newCall(request)
-                .execute()
+                .awaitResponse()
 
             response.use {
                 if (it.code in 301..308) {
@@ -602,23 +656,24 @@ class MiFiRepository @Inject constructor(
         runCatching { java.net.URI(baseUrl).resolve(location).toString() }
             .getOrElse { location }
 
-    private fun requestPlanInfo(provider: PlanProvider, rechargeNo: String): PlanLoginResponse {
+    private suspend fun requestPlanInfo(provider: PlanProvider, rechargeNo: String): PlanLoginResponse {
         val json = makePlanRequest(provider.loginCardUrl, planLoginBody(rechargeNo))
         return gson.fromJson(json, PlanLoginResponse::class.java)
             ?: PlanLoginResponse(code = 0, msg = "套餐服务返回为空")
     }
 
-    private fun requestOrderList(provider: PlanProvider, rechargeNo: String): OrderListResponse {
+    private suspend fun requestOrderList(provider: PlanProvider, rechargeNo: String): OrderListResponse {
         val json = makePlanRequest(provider.orderListUrl, orderListBody(rechargeNo))
         return gson.fromJson(json, OrderListResponse::class.java)
             ?: OrderListResponse(code = 0, msg = "订单服务返回为空")
     }
 
-    private fun discoverPlanProvider(rechargeNo: String): PlanProviderDiscovery {
+    private suspend fun discoverPlanProvider(rechargeNo: String): PlanProviderDiscovery {
         var hasServiceResponse = false
 
         candidatePlanProviders(rechargeNo).forEach { provider ->
-            val response = runCatching { requestPlanInfo(provider, rechargeNo) }.getOrNull()
+            val response = try { requestPlanInfo(provider, rechargeNo) }
+                catch (e: CancellationException) { throw e } catch (e: Exception) { null }
                 ?: return@forEach
             hasServiceResponse = true
             if (response.isSuccess) {
@@ -635,12 +690,14 @@ class MiFiRepository @Inject constructor(
         return PlanProviderDiscovery(response = PlanLoginResponse(code = 0, msg = message))
     }
 
-    suspend fun getPlanInfo(): Result<PlanLoginResponse> = withContext(Dispatchers.IO) {
+    suspend fun getPlanInfo(): Result<PlanLoginResponse> = planStore.load(manual = true)
+
+    private suspend fun queryPlanInfo(): Result<PlanLoginResponse> = withContext(Dispatchers.IO) {
         try {
             val rechargeNo = dataStore.getRechargeNo()
             if (rechargeNo.isEmpty()) return@withContext Result.failure(Exception("未设置充值号"))
             Result.success(discoverPlanProvider(rechargeNo).response)
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -649,16 +706,27 @@ class MiFiRepository @Inject constructor(
         try {
             val rechargeNo = dataStore.getRechargeNo()
             if (rechargeNo.isEmpty()) return@withContext Result.failure(Exception("未设置充值号"))
-            val discovery = discoverPlanProvider(rechargeNo)
-            val provider = discovery.provider
+            val provider = getCachedPlanProvider(rechargeNo)
             if (provider == null) {
                 return@withContext Result.success(
-                    OrderListResponse(code = 0, msg = discovery.response.msg)
+                    OrderListResponse(code = 0, msg = "套餐服务尚未确认，请在首页下拉刷新")
                 )
             }
             Result.success(requestOrderList(provider, rechargeNo))
-        } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
             Result.failure(e)
         }
     }
+}
+
+private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { continuation ->
+    continuation.invokeOnCancellation { cancel() }
+    enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+            if (!continuation.isCancelled) continuation.resumeWithException(e)
+        }
+        override fun onResponse(call: Call, response: Response) {
+            continuation.resume(response) { _, value, _ -> value.close() }
+        }
+    })
 }

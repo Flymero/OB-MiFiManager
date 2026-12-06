@@ -12,7 +12,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,9 +42,9 @@ import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
 import com.flymero.mifimanager.ui.theme.mifiSlowSpatialSpec
 import com.flymero.mifimanager.ui.util.formatCarrierName
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SignalScreen(viewModel: SignalViewModel = hiltViewModel()) {
-    val state by viewModel.state.collectAsState()
+fun SignalContent(state: SignalState) {
 
     if (state.isLoading) {
         Column(
@@ -84,11 +85,6 @@ fun SignalScreen(viewModel: SignalViewModel = hiltViewModel()) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(
-            text = "信号详情",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.SemiBold
-        )
 
         state.error?.let { message ->
             Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
@@ -108,11 +104,10 @@ fun SignalScreen(viewModel: SignalViewModel = hiltViewModel()) {
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                LinearProgressIndicator(
+                LinearWavyProgressIndicator(
                     progress = { animatedScoreProgress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp),
+                    amplitude = { 1f },
+                    modifier = Modifier.fillMaxWidth(),
                     color = animatedQualityColor,
                     trackColor = MaterialTheme.colorScheme.outlineVariant
                 )

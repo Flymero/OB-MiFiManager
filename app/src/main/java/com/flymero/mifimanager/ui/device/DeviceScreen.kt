@@ -1,5 +1,14 @@
 package com.flymero.mifimanager.ui.device
 
+import com.flymero.mifimanager.ui.components.ExpressiveRefreshBox
+import com.flymero.mifimanager.data.repository.OperationPhase
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import com.flymero.mifimanager.ui.theme.Success
+import com.flymero.mifimanager.ui.theme.Warning
+import com.flymero.mifimanager.ui.theme.ErrorLight
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -37,7 +46,6 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material3.AlertDialog
@@ -45,7 +53,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -76,7 +83,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.flymero.mifimanager.data.model.RouterValidation
 import com.flymero.mifimanager.data.model.DhcpInfo
 import com.flymero.mifimanager.data.model.HomepageInfo
@@ -117,10 +123,6 @@ fun DeviceScreen(
     var dnsExpanded by remember { mutableStateOf(false) }
     var staticIpExpanded by remember { mutableStateOf(false) }
 
-    LifecycleResumeEffect(Unit) {
-        viewModel.onResume()
-        onPauseOrDispose { }
-    }
 
     LaunchedEffect(state.actionResult) {
         state.actionResult?.let {
@@ -151,6 +153,7 @@ fun DeviceScreen(
     val planEquipment = state.planEquipment
     val networkOptions = networkModeOptions(wan.nwModeDefault)
 
+    ExpressiveRefreshBox(refreshing = state.isRefreshing, onRefresh = viewModel::refresh, enabled = !state.operationInProgress) {
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -166,19 +169,23 @@ fun DeviceScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "设备管理",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(
-                        shapes = IconButtonDefaults.shapes(),
-                        onClick = viewModel::refresh,
-                        enabled = !state.isRefreshing && !state.operationInProgress
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "刷新")
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(text = "设置", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    if (state.operationPhase != OperationPhase.Idle) {
+                        Box(modifier = Modifier.size(32.dp).clickable(onClick = viewModel::showOperationStatus).semantics {
+                            contentDescription = state.operationMessage ?: "操作状态"
+                        }, contentAlignment = Alignment.Center) {
+                            val dotColor = when (state.operationPhase) {
+                                OperationPhase.Pending -> Warning
+                                OperationPhase.Confirmed -> Success
+                                else -> ErrorLight
+                            }
+                            Box(Modifier.size(8.dp).background(dotColor, CircleShape))
+                        }
                     }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+
                     IconButton(shapes = IconButtonDefaults.shapes(), onClick = themeControl.toggle) {
                         Icon(
                             imageVector = if (themeControl.isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
@@ -188,7 +195,6 @@ fun DeviceScreen(
                 }
             }
 
-            RouterStatusBanner(state = state)
             state.readError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
             DeviceInfoCard(
@@ -249,6 +255,7 @@ fun DeviceScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
     }
 
     if (showNetworkModeSheet) {
@@ -471,108 +478,6 @@ fun DeviceScreen(
     }
 }
 
-@Composable
-private fun RouterStatusBanner(state: DeviceState) {
-    val title: String
-    val detail: String
-    val containerColor = when {
-        state.operationInProgress -> MaterialTheme.colorScheme.primaryContainer
-        state.operationMessage != null -> MaterialTheme.colorScheme.secondaryContainer
-        !state.routerReachable -> MaterialTheme.colorScheme.errorContainer
-        else -> MaterialTheme.colorScheme.surfaceVariant
-    }
-    val animatedContainerColor by animateColorAsState(
-        targetValue = containerColor,
-        animationSpec = mifiFastEffectsSpec(),
-        label = "router-banner-container"
-    )
-    val showProgress = state.operationInProgress || state.isRefreshing
-
-    when {
-        state.operationInProgress -> {
-            title = state.operationMessage ?: "正在同步"
-            detail = if (state.operationAffectsConnection) "网络可能会短暂断开" else "请稍候"
-        }
-        state.operationMessage != null -> {
-            title = state.operationMessage
-            detail = if (state.operationAffectsConnection) "等待设备恢复连接" else "状态将在刷新后更新"
-        }
-        state.isRefreshing -> {
-            title = "正在刷新后台状态"
-            detail = "设备信息会保留到新的状态返回"
-        }
-        !state.routerReachable -> {
-            title = if (state.hasLoadedRouter) "后台暂时不可达" else "未连接到设备后台"
-            detail = "请确认已连接随身 WiFi"
-        }
-        else -> {
-            title = "后台已连接"
-            detail = if (state.readError == null) "设备状态可正常读取" else "部分配置读取失败，请刷新后操作"
-        }
-    }
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(98.dp),
-        shape = MaterialTheme.shapes.large,
-        color = animatedContainerColor,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 12.dp)
-                ) {
-                    Crossfade(targetState = title to detail, animationSpec = mifiFastEffectsSpec(), label = "router-banner-text") { (nextTitle, nextDetail) ->
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = nextTitle,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = nextDetail,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-                Box(
-                    modifier = Modifier.size(22.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Crossfade(targetState = showProgress, animationSpec = mifiFastEffectsSpec(), label = "router-banner-spinner") { visible ->
-                        if (visible) {
-                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                        }
-                    }
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-            ) {
-                Crossfade(targetState = showProgress, animationSpec = mifiFastEffectsSpec(), label = "router-banner-progress") { visible ->
-                    if (visible) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun DeviceInfoCard(
@@ -813,8 +718,15 @@ private fun DhcpCard(
     onAddStaticIp: () -> Unit,
     onDeleteStaticIp: (String) -> Unit
 ) {
-    var dns1 by remember(dhcp.dns1) { mutableStateOf(dhcp.dns1) }
-    var dns2 by remember(dhcp.dns2) { mutableStateOf(dhcp.dns2) }
+    var dns1 by remember { mutableStateOf(dhcp.dns1) }
+    var dns2 by remember { mutableStateOf(dhcp.dns2) }
+    var previousDns by remember { mutableStateOf(dhcp.dns1 to dhcp.dns2) }
+    LaunchedEffect(dhcp.dns1, dhcp.dns2) {
+        if (dns1 == previousDns.first && dns2 == previousDns.second) {
+            dns1 = dhcp.dns1; dns2 = dhcp.dns2
+        }
+        previousDns = dhcp.dns1 to dhcp.dns2
+    }
 
     ManagementCard(title = "DHCP 设置") {
         InfoRow("状态", if (dhcp.status == "1") "启用" else "禁用")

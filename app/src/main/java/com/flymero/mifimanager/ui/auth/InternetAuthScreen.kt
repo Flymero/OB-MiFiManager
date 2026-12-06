@@ -1,5 +1,6 @@
 package com.flymero.mifimanager.ui.auth
 
+import com.flymero.mifimanager.ui.components.ExpressiveRefreshBox
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -17,20 +18,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -76,33 +76,9 @@ fun InternetAuthScreen(viewModel: InternetAuthViewModel = hiltViewModel()) {
         return
     }
 
-    if (state.error != null) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Icon(
-                Icons.Default.Security,
-                contentDescription = null,
-                modifier = Modifier.padding(bottom = 16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = state.error!!,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Button(contentPadding = ButtonDefaults.ContentPadding, shapes = ButtonDefaults.shapes(), onClick = { viewModel.refresh() }) {
-                Text("重试")
-            }
-        }
-        return
-    }
 
+
+    ExpressiveRefreshBox(refreshing = state.isRefreshing, onRefresh = viewModel::refresh, enabled = !state.smsSent) {
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -120,15 +96,6 @@ fun InternetAuthScreen(viewModel: InternetAuthViewModel = hiltViewModel()) {
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.SemiBold
                 )
-                IconButton(
-                    shapes = IconButtonDefaults.shapes(),
-                    onClick = { viewModel.refresh() },
-                    colors = IconButtonDefaults.iconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
-                    )
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "刷新")
-                }
             }
 
             Text(
@@ -137,10 +104,13 @@ fun InternetAuthScreen(viewModel: InternetAuthViewModel = hiltViewModel()) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+
             if (state.terminals.isEmpty()) {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
                         .padding(vertical = 32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -179,6 +149,7 @@ fun InternetAuthScreen(viewModel: InternetAuthViewModel = hiltViewModel()) {
             hostState = snackbarHostState,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
         )
+    }
     }
 }
 

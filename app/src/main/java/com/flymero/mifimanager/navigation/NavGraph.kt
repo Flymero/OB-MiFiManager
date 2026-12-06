@@ -11,7 +11,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Devices
-import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.filled.Settings
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -53,7 +54,6 @@ import com.flymero.mifimanager.ui.device.DeviceScreen
 import com.flymero.mifimanager.ui.devices.DevicesScreen
 import com.flymero.mifimanager.ui.login.LoginScreen
 import com.flymero.mifimanager.ui.login.LoginViewModel
-import com.flymero.mifimanager.ui.signal.SignalScreen
 import com.flymero.mifimanager.ui.wifi.WifiScreen
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -63,15 +63,13 @@ import kotlinx.coroutines.launch
 
 sealed class Screen(val route: String, val title: String, val icon: ImageVector) {
     data object Dashboard : Screen("dashboard", "仪表盘", Icons.Default.Dashboard)
-    data object Signal : Screen("signal", "信号", Icons.Default.CellTower)
     data object Wifi : Screen("wifi", "WiFi", Icons.Default.Wifi)
     data object Devices : Screen("devices", "设备", Icons.Default.Devices)
-    data object Device : Screen("device", "管理", Icons.Default.Router)
+    data object Device : Screen("device", "设置", Icons.Default.Settings)
 }
 
 val bottomNavItems = listOf(
     Screen.Dashboard,
-    Screen.Signal,
     Screen.Wifi,
     Screen.Devices,
     Screen.Device
@@ -106,6 +104,10 @@ fun MiFiNavHost() {
 
     val isLoginRoute = currentBaseRoute?.startsWith("login") == true
     val sessionViewModel: SessionViewModel = hiltViewModel()
+    LifecycleStartEffect(Unit) {
+        sessionViewModel.setForeground(true)
+        onStopOrDispose { sessionViewModel.setForeground(false) }
+    }
     val sessionExpired by sessionViewModel.expired.collectAsState()
     LaunchedEffect(sessionExpired, currentBaseRoute) {
         if (sessionExpired && currentBaseRoute != null && !isLoginRoute) {
@@ -251,7 +253,6 @@ fun MiFiNavHost() {
             composable("dashboard") {
                 DashboardScreen()
             }
-            composable("signal") { SignalScreen() }
             composable("wifi") { WifiScreen() }
             composable("devices") {
                 DevicesScreen(onNavigateToAuth = { navController.navigate(AUTH_ROUTE) })

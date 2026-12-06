@@ -1,5 +1,7 @@
 package com.flymero.mifimanager.ui.devices
 
+import com.flymero.mifimanager.ui.components.ExpressiveRefreshBox
+import com.flymero.mifimanager.ui.components.PageActivityEffect
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -24,7 +26,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -74,6 +75,7 @@ fun DevicesScreen(
     viewModel: DevicesViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsState()
+    PageActivityEffect(onActive = viewModel::setActive)
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var selectedDevice by remember { mutableStateOf<ClientDevice?>(null) }
@@ -108,6 +110,7 @@ fun DevicesScreen(
         "离线设备 ${offlineDevices.size}"
     )
 
+    ExpressiveRefreshBox(refreshing = state.isRefreshing, onRefresh = { viewModel.refresh() }, enabled = !state.isActing) {
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -131,15 +134,6 @@ fun DevicesScreen(
                         )
                     ) {
                         Icon(Icons.Default.Security, contentDescription = "上网认证")
-                    }
-                    IconButton(
-                        shapes = IconButtonDefaults.shapes(),
-                        onClick = { viewModel.refresh() },
-                        colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
-                        )
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "刷新")
                     }
                 }
             }
@@ -252,6 +246,7 @@ fun DevicesScreen(
                 }
             }
         }
+    }
     }
 
     selectedDevice?.let { device ->

@@ -1,5 +1,8 @@
 package com.flymero.mifimanager.ui.dashboard
 
+import com.flymero.mifimanager.ui.components.ExpressiveRefreshBox
+import com.flymero.mifimanager.ui.components.PageActivityEffect
+import com.flymero.mifimanager.ui.signal.SignalBottomSheet
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -68,6 +71,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Button
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.IconButtonDefaults
@@ -174,9 +178,12 @@ fun DashboardScreen(
     var isEditingCards by rememberSaveable { mutableStateOf(false) }
     var showAddCards by rememberSaveable { mutableStateOf(false) }
     var showPlanDetails by rememberSaveable { mutableStateOf(false) }
+    var showSignalDetails by rememberSaveable { mutableStateOf(false) }
     var showEditDragHint by rememberSaveable { mutableStateOf(false) }
     var dashboardScrollViewportBounds by remember { mutableStateOf<Rect?>(null) }
     var dashboardDragOverlay by remember { mutableStateOf<DashboardDragOverlay?>(null) }
+
+    PageActivityEffect(enabled = !showSignalDetails && !showPlanDetails && !showAddCards, onActive = viewModel::setActive)
 
     if (state.isLoading) {
         Column(
@@ -254,10 +261,12 @@ fun DashboardScreen(
                 viewModel.markPlanHintSeen()
                 showPlanDetails = true
             },
+            onOpenSignal = { showSignalDetails = true },
             onToggleCellular = viewModel::toggleCellular
         )
     }
 
+    ExpressiveRefreshBox(refreshing = state.isRefreshing, onRefresh = viewModel::refresh, enabled = !isEditingCards && !state.cellularConnecting) {
     Column(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
@@ -309,6 +318,11 @@ fun DashboardScreen(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (!isEditingCards) {
+                            IconButton(shapes = IconButtonDefaults.shapes(), onClick = { showSignalDetails = true }) {
+                                Icon(Icons.Default.SignalCellularAlt, contentDescription = "信号详情")
+                            }
+                        }
                         if (isEditingCards) {
                             IconButton(shapes = IconButtonDefaults.shapes(), onClick = { showAddCards = true }) {
                                 Icon(Icons.Default.Add, contentDescription = "添加首页卡片")
@@ -370,6 +384,7 @@ fun DashboardScreen(
             }
         }
     }
+    }
 
     if (showAddCards) {
         val missingCards = DashboardCardType.availableCards.filterNot { it in state.dashboardCards }
@@ -383,6 +398,10 @@ fun DashboardScreen(
                 onClose = { showAddCards = false }
             )
         }
+    }
+
+    if (showSignalDetails) {
+        SignalBottomSheet(onDismiss = { showSignalDetails = false })
     }
 
     if (showPlanDetails) {
@@ -458,9 +477,7 @@ private fun PackageDetailBottomSheet(
                 PackageDetailSheet(
                     plan = plan,
                     context = context,
-                    isRefreshing = state.isPlanRefreshing,
                     listState = planDetailListState,
-                    onRefresh = viewModel::refreshPlanManually,
                     onClose = closeSheet,
                     onShowOrders = {
                         viewModel.fetchOrders()
@@ -917,6 +934,7 @@ private fun DashboardCardContent(
     lastReachableAtLeastOnce: Boolean,
     showPlanHint: Boolean,
     onOpenPlan: () -> Unit,
+    onOpenSignal: () -> Unit,
     onToggleCellular: (Boolean) -> Unit
 ) {
     when (card) {
@@ -930,7 +948,8 @@ private fun DashboardCardContent(
             animatedBattery = animatedBattery,
             animatedSignal = animatedSignal,
             carrierName = carrierName,
-            carrierLogo = carrierLogo
+            carrierLogo = carrierLogo,
+            onOpenSignal = onOpenSignal
         )
         DashboardCardType.NetworkSpeed -> NetworkSpeedDashboardCard(
             editMode = editMode,
@@ -968,7 +987,8 @@ private fun DeviceStatusDashboardCard(
     animatedBattery: Int,
     animatedSignal: Int,
     carrierName: String,
-    carrierLogo: Int?
+    carrierLogo: Int?,
+    onOpenSignal: () -> Unit
 ) {
     SectionCard(pressFeedbackEnabled = !editMode) {
         CardTitle("设备状态")
@@ -981,6 +1001,7 @@ private fun DeviceStatusDashboardCard(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 DashboardMetricCard(
                     title = "信号强度",
+                    onClick = if (editMode) null else onOpenSignal,
                     pressFeedbackEnabled = !editMode,
                     primary = signalText,
                     secondary = "${status.rssi} dBm",
@@ -1275,7 +1296,7 @@ private fun PlanUsageDashboardCard(
                 }
             }
         }
-        LinearWavyProgressIndicator(
+        LinearProgressIndicator(
             progress = { plan.usagePercent() / 100f },
             modifier = Modifier.fillMaxWidth(),
             color = MaterialTheme.colorScheme.primary,
@@ -1455,12 +1476,13 @@ private fun DashboardMetricCard(
     footnote: String? = null,
     accentColor: Color = MaterialTheme.colorScheme.onSurface,
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    iconContent: (@Composable () -> Unit)? = null
+    iconContent: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)? = null
 ) {
     Surface(
         modifier = modifier
             .height(122.dp)
-            .cardPressFeedback(shape = MaterialTheme.shapes.large, enabled = pressFeedbackEnabled),
+            .cardPressFeedback(shape = MaterialTheme.shapes.large, enabled = pressFeedbackEnabled, onClick = onClick),
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceVariant
     ) {
@@ -1494,7 +1516,7 @@ private fun DashboardMetricCard(
                     }
                 }
                 Text(
-                    text = title,
+                    text = if (onClick != null) "$title  ›" else title,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1686,9 +1708,7 @@ private fun SimStatusRow(sim: PlanSimCard) {
 private fun PackageDetailSheet(
     plan: PlanInfo,
     context: Context,
-    isRefreshing: Boolean,
     listState: LazyListState,
-    onRefresh: () -> Unit,
     onClose: () -> Unit,
     onShowOrders: () -> Unit
 ) {
@@ -1720,16 +1740,7 @@ private fun PackageDetailSheet(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item(key = "header") {
-            DetailHeader(title = "套餐详情", onBack = onClose, isDismissAction = true) {
-                TextButton(
-                    shapes = ButtonDefaults.shapes(),
-                    contentPadding = ButtonDefaults.TextButtonContentPadding,
-                    onClick = onRefresh,
-                    enabled = !isRefreshing
-                ) {
-                    Text(if (isRefreshing) "刷新中..." else "刷新")
-                }
-            }
+            DetailHeader(title = "套餐详情", onBack = onClose, isDismissAction = true)
         }
 
         item(key = "package-title") {
@@ -1788,6 +1799,7 @@ private fun PackageDetailSheet(
                     }
                     LinearWavyProgressIndicator(
                         progress = { plan.usagePercent() / 100f },
+                        amplitude = { 1f },
                         modifier = Modifier.fillMaxWidth(),
                         color = MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.outlineVariant

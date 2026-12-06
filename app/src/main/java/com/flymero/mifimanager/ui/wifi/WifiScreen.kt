@@ -1,5 +1,7 @@
 package com.flymero.mifimanager.ui.wifi
 
+import com.flymero.mifimanager.ui.components.ExpressiveRefreshBox
+import com.flymero.mifimanager.ui.components.PageActivityEffect
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -78,20 +80,50 @@ import com.flymero.mifimanager.ui.theme.mifiFastSpatialSpec
 @Composable
 fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsState()
+    PageActivityEffect(onActive = viewModel::setActive)
     val snackbarHostState = LocalGlobalSnackbar.current
 
-    var ssid by remember(state.securityInfo) { mutableStateOf(state.securityInfo.decodedSsid()) }
-    var password by remember(state.securityInfo) { mutableStateOf(state.securityInfo.currentKey()) }
+    var ssid by remember { mutableStateOf(state.securityInfo.decodedSsid()) }
+    var password by remember { mutableStateOf(state.securityInfo.currentKey()) }
     var passwordVisible by remember { mutableStateOf(false) }
-    var selectedMode by remember(state.securityInfo) { mutableStateOf(state.securityInfo.mode) }
-    var apIsolate by remember(state.wlanInfo) { mutableStateOf(state.wlanInfo.apIsolate == "1") }
-    var ssidBroadcast by remember(state.securityInfo) { mutableStateOf(state.securityInfo.ssidBcast == "1") }
-    var autoOffEnabled by remember(state.wlanInfo) { mutableStateOf(state.wlanInfo.wifiSleepTime != "0") }
-    var autoOffMinutes by remember(state.wlanInfo) { mutableStateOf(state.wlanInfo.wifiSleepTime.takeUnless { it == "0" }.orEmpty()) }
-    var autoChannel by remember(state.wlanInfo) { mutableStateOf(state.wlanInfo.bandwidthAcsOrDefault() == "1") }
-    var selectedChannel by remember(state.wlanInfo) { mutableStateOf(state.wlanInfo.channel) }
-    var selectedBandwidth by remember(state.wlanInfo) { mutableStateOf(state.wlanInfo.bandwidth) }
-    var maxClients by remember(state.wlanInfo) { mutableStateOf(state.wlanInfo.maxClients) }
+    var selectedMode by remember { mutableStateOf(state.securityInfo.mode) }
+    var apIsolate by remember { mutableStateOf(state.wlanInfo.apIsolate == "1") }
+    var ssidBroadcast by remember { mutableStateOf(state.securityInfo.ssidBcast == "1") }
+    var autoOffEnabled by remember { mutableStateOf(state.wlanInfo.wifiSleepTime != "0") }
+    var autoOffMinutes by remember { mutableStateOf(state.wlanInfo.wifiSleepTime.takeUnless { it == "0" }.orEmpty()) }
+    var autoChannel by remember { mutableStateOf(state.wlanInfo.bandwidthAcsOrDefault() == "1") }
+    var selectedChannel by remember { mutableStateOf(state.wlanInfo.channel) }
+    var selectedBandwidth by remember { mutableStateOf(state.wlanInfo.bandwidth) }
+    var maxClients by remember { mutableStateOf(state.wlanInfo.maxClients) }
+    var lastSecurity by remember { mutableStateOf(state.securityInfo) }
+    var lastWlan by remember { mutableStateOf(state.wlanInfo) }
+    LaunchedEffect(state.securityInfo) {
+        val old = lastSecurity
+        val dirty = ssid != old.decodedSsid() || password != old.currentKey() ||
+            selectedMode != old.mode || ssidBroadcast != (old.ssidBcast == "1")
+        if (!dirty) {
+            ssid = state.securityInfo.decodedSsid(); password = state.securityInfo.currentKey()
+            selectedMode = state.securityInfo.mode; ssidBroadcast = state.securityInfo.ssidBcast == "1"
+        }
+        lastSecurity = state.securityInfo
+    }
+    LaunchedEffect(state.wlanInfo) {
+        val old = lastWlan
+        val dirty = apIsolate != (old.apIsolate == "1") || autoOffEnabled != (old.wifiSleepTime != "0") ||
+            autoOffMinutes != old.wifiSleepTime.takeUnless { it == "0" }.orEmpty() ||
+            autoChannel != (old.bandwidthAcsOrDefault() == "1") || selectedChannel != old.channel ||
+            selectedBandwidth != old.bandwidth || maxClients != old.maxClients
+        if (!dirty) {
+            apIsolate = state.wlanInfo.apIsolate == "1"
+            autoOffEnabled = state.wlanInfo.wifiSleepTime != "0"
+            autoOffMinutes = state.wlanInfo.wifiSleepTime.takeUnless { it == "0" }.orEmpty()
+            autoChannel = state.wlanInfo.bandwidthAcsOrDefault() == "1"
+            selectedChannel = state.wlanInfo.channel; selectedBandwidth = state.wlanInfo.bandwidth
+            maxClients = state.wlanInfo.maxClients
+        }
+        lastWlan = state.wlanInfo
+    }
+
     var wpsPin by remember { mutableStateOf("") }
     var showSecurityModeSheet by remember { mutableStateOf(false) }
 
@@ -116,6 +148,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
     val clientsError = RouterValidation.maxClientsError(state.wlanInfo, maxClients)
     val securityError = RouterValidation.wifiSecurityError(state.securityInfo, ssid, password, selectedMode)
 
+    ExpressiveRefreshBox(refreshing = state.isRefreshing, onRefresh = viewModel::refresh, enabled = !state.isSaving) {
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -131,8 +164,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
             )
 
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = viewModel::refresh,
-                enabled = !state.isSaving && !state.isRefreshing) { Text("刷新配置") }
+
             SectionCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -398,6 +430,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                 onCancel = viewModel::cancelWps
             )
         }
+    }
     }
 
     if (showSecurityModeSheet) {

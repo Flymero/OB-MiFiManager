@@ -34,13 +34,33 @@ data class DashboardState(
     val bandSummary: String = "--",
     val routerReachable: Boolean = true,
     val lastReachableAtLeastOnce: Boolean = false,
+    val homepageReady: Boolean = false,
     val orderList: List<OrderItem> = emptyList(),
     val isOrderLoading: Boolean = false,
     val orderError: String? = null,
     val showPlanHint: Boolean = false,
     val speedSamples: List<SpeedSample> = emptyList(),
     val dashboardCards: List<DashboardCardType> = DashboardCardType.defaultOrder
-)
+) {
+    val connectionStatus: DashboardConnectionStatus
+        get() = when {
+            !routerReachable -> DashboardConnectionStatus.Unreachable
+            isLoading || !lastReachableAtLeastOnce -> DashboardConnectionStatus.Waiting
+            cellularConnecting -> DashboardConnectionStatus.Switching
+            !homepageReady -> if (homepageInfo.connectDisconnect.isBlank()) {
+                DashboardConnectionStatus.Waiting
+            } else {
+                DashboardConnectionStatus.Unstable
+            }
+            homepageInfo.connectDisconnect == "cellular" -> DashboardConnectionStatus.Connected
+            homepageInfo.connectDisconnect == "disabled" -> DashboardConnectionStatus.Disconnected
+            else -> DashboardConnectionStatus.Waiting
+        }
+}
+
+enum class DashboardConnectionStatus {
+    Connected, Disconnected, Waiting, Unreachable, Unstable, Switching
+}
 
 data class SpeedSample(
     val timestampMillis: Long,
@@ -205,11 +225,15 @@ class DashboardViewModel @Inject constructor(
     }
 
     private suspend fun refreshHomepage() {
-        val result = repository.getHomepageInfo()
-        val homepage = result.getOrDefault(_state.value.homepageInfo)
-        if (homepage != _state.value.homepageInfo) {
-            _state.value = _state.value.copy(homepageInfo = homepage)
-        }
+        updateHomepage(repository.getHomepageInfo())
+    }
+
+    private fun updateHomepage(result: Result<HomepageInfo>) {
+        val current = _state.value
+        _state.value = current.copy(
+            homepageInfo = result.getOrDefault(current.homepageInfo),
+            homepageReady = result.isSuccess
+        )
     }
 
     private suspend fun refreshStatistics() {
@@ -297,7 +321,7 @@ class DashboardViewModel @Inject constructor(
                 for (attempt in 1..6) {
                     delay(2000)
                     val homepage = repository.getHomepageInfo()
-                    homepage.getOrNull()?.let { _state.value = _state.value.copy(homepageInfo = it) }
+                    updateHomepage(homepage)
                     val expected = if (connect) "cellular" else "disabled"
                     confirmed = homepage.getOrNull()?.connectDisconnect == expected
                     if (confirmed && connect) confirmed = repository.getWanPdpContextInfo().getOrNull()?.activeContext() != null

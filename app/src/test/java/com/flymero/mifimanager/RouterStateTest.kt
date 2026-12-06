@@ -15,6 +15,8 @@ import com.flymero.mifimanager.ui.signal.SignalViewModel
 import com.flymero.mifimanager.ui.wifi.WifiViewModel
 import com.flymero.mifimanager.ui.devices.DevicesViewModel
 import com.flymero.mifimanager.ui.device.DeviceViewModel
+import com.flymero.mifimanager.ui.dashboard.DashboardConnectionStatus
+import com.flymero.mifimanager.ui.dashboard.DashboardViewModel
 import com.flymero.mifimanager.ui.GlobalMessageBus
 import java.lang.reflect.Proxy
 import java.net.ConnectException
@@ -78,6 +80,52 @@ class RouterStateTest {
     private fun <T : ViewModel> retain(vm: T): T { store.put(vm.javaClass.name, vm); return vm }
     private fun runViewModelTest(block: suspend TestScope.() -> Unit) = runTest(dispatcher) {
         try { block() } finally { store.clear() }
+    }
+
+    @Test fun dashboardConnectionDoesNotReuseOldSuccessAfterReadFailures() = runViewModelTest {
+        replies["getHomepageInfo"] = { throw ConnectException("pending") }
+        replies["getStatisticsInfo"] = { StatisticsInfo() }
+        val vm = retain(DashboardViewModel(repository, dataStore, GlobalMessageBus()))
+        assertEquals(DashboardConnectionStatus.Waiting, vm.state.value.connectionStatus)
+        runCurrent()
+        assertEquals(DashboardConnectionStatus.Waiting, vm.state.value.connectionStatus)
+
+        replies["getHomepageInfo"] = { HomepageInfo(connectDisconnect = "cellular") }
+        advanceTimeBy(5000); runCurrent()
+        assertEquals(DashboardConnectionStatus.Connected, vm.state.value.connectionStatus)
+
+        replies["getHomepageInfo"] = { throw ConnectException("offline") }
+        advanceTimeBy(5000); runCurrent()
+        assertEquals("cellular", vm.state.value.homepageInfo.connectDisconnect)
+        assertEquals(DashboardConnectionStatus.Unstable, vm.state.value.connectionStatus)
+
+        replies["getStatusInfo"] = { throw ConnectException("offline") }
+        advanceTimeBy(1000); runCurrent()
+        assertEquals(DashboardConnectionStatus.Unreachable, vm.state.value.connectionStatus)
+        replies["getStatusInfo"] = { StatusInfo(sysMode = "17") }
+        advanceTimeBy(1000); runCurrent()
+        assertEquals(DashboardConnectionStatus.Unstable, vm.state.value.connectionStatus)
+
+        replies["getHomepageInfo"] = { HomepageInfo(connectDisconnect = "disabled") }
+        advanceTimeBy(3000); runCurrent()
+        assertEquals(DashboardConnectionStatus.Disconnected, vm.state.value.connectionStatus)
+        replies["getHomepageInfo"] = { HomepageInfo(connectDisconnect = "") }
+        advanceTimeBy(5000); runCurrent()
+        assertEquals(DashboardConnectionStatus.Waiting, vm.state.value.connectionStatus)
+    }
+
+    @Test fun dashboardConnectionStaysPendingUntilCellularSwitchIsConfirmed() = runViewModelTest {
+        replies["getHomepageInfo"] = { HomepageInfo(connectDisconnect = "disabled") }
+        replies["getStatisticsInfo"] = { StatisticsInfo() }
+        replies["setWan"] = { ApiResult("success") }
+        val vm = retain(DashboardViewModel(repository, dataStore, GlobalMessageBus()))
+        runCurrent()
+        assertEquals(DashboardConnectionStatus.Disconnected, vm.state.value.connectionStatus)
+        vm.toggleCellular(true); runCurrent()
+        assertEquals(DashboardConnectionStatus.Switching, vm.state.value.connectionStatus)
+        replies["getHomepageInfo"] = { HomepageInfo(connectDisconnect = "cellular") }
+        advanceTimeBy(2000); runCurrent()
+        assertEquals(DashboardConnectionStatus.Connected, vm.state.value.connectionStatus)
     }
 
     @Test fun wifiReadFailurePreservesDataAndPreventsWritesUntilRecovery() = runViewModelTest {

@@ -49,8 +49,6 @@ import com.flymero.mifimanager.data.local.DataStoreHelper
 import com.flymero.mifimanager.ui.auth.InternetAuthScreen
 import com.flymero.mifimanager.ui.GlobalMessageBus
 import com.flymero.mifimanager.ui.dashboard.DashboardScreen
-import com.flymero.mifimanager.ui.dashboard.DashboardViewModel
-import com.flymero.mifimanager.ui.dashboard.PackageDetailScreen
 import com.flymero.mifimanager.ui.device.DeviceScreen
 import com.flymero.mifimanager.ui.devices.DevicesScreen
 import com.flymero.mifimanager.ui.login.LoginScreen
@@ -81,9 +79,8 @@ val bottomNavItems = listOf(
 
 val LocalGlobalSnackbar = compositionLocalOf<SnackbarHostState> { error("No SnackbarHostState provided") }
 
-private const val PLAN_DETAIL_ROUTE = "dashboard/plan-detail"
 private const val AUTH_ROUTE = "auth"
-private const val PLAN_DETAIL_TRANSITION_MS = 280
+private const val AUTH_TRANSITION_MS = 280
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)
@@ -118,8 +115,7 @@ fun MiFiNavHost() {
             }
         }
     }
-    val fullScreenRoutes = setOf(PLAN_DETAIL_ROUTE)
-    val showBottomBar = currentBaseRoute != null && !isLoginRoute && currentBaseRoute !in fullScreenRoutes
+    val showBottomBar = currentBaseRoute != null && !isLoginRoute
 
     val globalSnackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -177,25 +173,13 @@ fun MiFiNavHost() {
                     initial == "devices" && target == AUTH_ROUTE -> {
                         slideIntoContainer(
                             AnimatedContentTransitionScope.SlideDirection.Left,
-                            animationSpec = tween(PLAN_DETAIL_TRANSITION_MS)
+                            animationSpec = tween(AUTH_TRANSITION_MS)
                         ) + fadeIn(tween(180, delayMillis = 40))
                     }
                     initial == AUTH_ROUTE && target == "devices" -> {
                         slideIntoContainer(
                             AnimatedContentTransitionScope.SlideDirection.Right,
-                            animationSpec = tween(PLAN_DETAIL_TRANSITION_MS)
-                        ) + fadeIn(tween(180, delayMillis = 40))
-                    }
-                    target == PLAN_DETAIL_ROUTE -> {
-                        slideIntoContainer(
-                            AnimatedContentTransitionScope.SlideDirection.Left,
-                            animationSpec = tween(PLAN_DETAIL_TRANSITION_MS)
-                        ) + fadeIn(tween(180, delayMillis = 40))
-                    }
-                    initial == PLAN_DETAIL_ROUTE && target == "dashboard" -> {
-                        slideIntoContainer(
-                            AnimatedContentTransitionScope.SlideDirection.Right,
-                            animationSpec = tween(PLAN_DETAIL_TRANSITION_MS)
+                            animationSpec = tween(AUTH_TRANSITION_MS)
                         ) + fadeIn(tween(180, delayMillis = 40))
                     }
                     target == "dashboard" -> fadeIn(tween(0))
@@ -209,25 +193,13 @@ fun MiFiNavHost() {
                     initial == "devices" && target == AUTH_ROUTE -> {
                         slideOutOfContainer(
                             AnimatedContentTransitionScope.SlideDirection.Left,
-                            animationSpec = tween(PLAN_DETAIL_TRANSITION_MS)
+                            animationSpec = tween(AUTH_TRANSITION_MS)
                         ) + fadeOut(tween(140))
                     }
                     initial == AUTH_ROUTE && target == "devices" -> {
                         slideOutOfContainer(
                             AnimatedContentTransitionScope.SlideDirection.Right,
-                            animationSpec = tween(PLAN_DETAIL_TRANSITION_MS)
-                        ) + fadeOut(tween(140))
-                    }
-                    target == PLAN_DETAIL_ROUTE -> {
-                        slideOutOfContainer(
-                            AnimatedContentTransitionScope.SlideDirection.Left,
-                            animationSpec = tween(PLAN_DETAIL_TRANSITION_MS)
-                        ) + fadeOut(tween(140))
-                    }
-                    initial == PLAN_DETAIL_ROUTE && target == "dashboard" -> {
-                        slideOutOfContainer(
-                            AnimatedContentTransitionScope.SlideDirection.Right,
-                            animationSpec = tween(PLAN_DETAIL_TRANSITION_MS)
+                            animationSpec = tween(AUTH_TRANSITION_MS)
                         ) + fadeOut(tween(140))
                     }
                     target == "dashboard" -> fadeOut(tween(0))
@@ -237,15 +209,10 @@ fun MiFiNavHost() {
             popEnterTransition = {
                 val target = targetState.destination.route?.substringBefore("?")
                 val initial = initialState.destination.route?.substringBefore("?")
-                if (initial == PLAN_DETAIL_ROUTE && target == "dashboard") {
+                if (initial == AUTH_ROUTE && target == "devices") {
                     slideIntoContainer(
                         AnimatedContentTransitionScope.SlideDirection.Right,
-                        animationSpec = tween(PLAN_DETAIL_TRANSITION_MS)
-                    ) + fadeIn(tween(180, delayMillis = 40))
-                } else if (initial == AUTH_ROUTE && target == "devices") {
-                    slideIntoContainer(
-                        AnimatedContentTransitionScope.SlideDirection.Right,
-                        animationSpec = tween(PLAN_DETAIL_TRANSITION_MS)
+                        animationSpec = tween(AUTH_TRANSITION_MS)
                     ) + fadeIn(tween(180, delayMillis = 40))
                 } else {
                     fadeIn(tween(220))
@@ -254,15 +221,10 @@ fun MiFiNavHost() {
             popExitTransition = {
                 val target = targetState.destination.route?.substringBefore("?")
                 val initial = initialState.destination.route?.substringBefore("?")
-                if (initial == PLAN_DETAIL_ROUTE && target == "dashboard") {
+                if (initial == AUTH_ROUTE && target == "devices") {
                     slideOutOfContainer(
                         AnimatedContentTransitionScope.SlideDirection.Right,
-                        animationSpec = tween(PLAN_DETAIL_TRANSITION_MS)
-                    ) + fadeOut(tween(140))
-                } else if (initial == AUTH_ROUTE && target == "devices") {
-                    slideOutOfContainer(
-                        AnimatedContentTransitionScope.SlideDirection.Right,
-                        animationSpec = tween(PLAN_DETAIL_TRANSITION_MS)
+                        animationSpec = tween(AUTH_TRANSITION_MS)
                     ) + fadeOut(tween(140))
                 } else {
                     fadeOut(tween(180))
@@ -287,19 +249,7 @@ fun MiFiNavHost() {
                 )
             }
             composable("dashboard") {
-                DashboardScreen(
-                    onOpenPlanDetail = { navController.navigate(PLAN_DETAIL_ROUTE) }
-                )
-            }
-            composable(PLAN_DETAIL_ROUTE) { backStackEntry ->
-                val dashboardBackStackEntry = remember(navController, backStackEntry) {
-                    navController.getBackStackEntry("dashboard")
-                }
-                val dashboardViewModel: DashboardViewModel = hiltViewModel(dashboardBackStackEntry)
-                PackageDetailScreen(
-                    viewModel = dashboardViewModel,
-                    onBack = { navController.popBackStack() }
-                )
+                DashboardScreen()
             }
             composable("signal") { SignalScreen() }
             composable("wifi") { WifiScreen() }

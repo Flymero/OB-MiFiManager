@@ -54,10 +54,15 @@ import com.flymero.mifimanager.ui.theme.mifiFastSpatialSpec
 fun SectionCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
+    pressFeedbackEnabled: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Card(
-        modifier = modifier.pressable(onClick),
+        modifier = if (pressFeedbackEnabled) {
+            modifier.cardPressFeedback(shape = MaterialTheme.shapes.extraLarge, onClick = onClick)
+        } else {
+            modifier.pressable(onClick)
+        },
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = MaterialTheme.shapes.extraLarge,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),

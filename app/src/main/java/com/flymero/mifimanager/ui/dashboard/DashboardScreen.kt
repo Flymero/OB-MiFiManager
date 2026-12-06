@@ -73,11 +73,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -85,6 +88,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -107,6 +111,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -124,9 +130,10 @@ import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 import com.flymero.mifimanager.ui.components.KeyValueRow
 import com.flymero.mifimanager.ui.components.SectionCard
 import com.flymero.mifimanager.ui.components.SectionDivider
-import com.flymero.mifimanager.ui.components.StatusChip
+import com.flymero.mifimanager.ui.components.cardPressFeedback
 import com.flymero.mifimanager.ui.theme.BatteryLow
 import com.flymero.mifimanager.ui.theme.BatteryMedium
+import com.flymero.mifimanager.ui.theme.ErrorLight
 import com.flymero.mifimanager.ui.theme.SignalBad
 import com.flymero.mifimanager.ui.theme.SignalExcellent
 import com.flymero.mifimanager.ui.theme.SignalFair
@@ -135,7 +142,6 @@ import com.flymero.mifimanager.ui.theme.SignalPoor
 import com.flymero.mifimanager.ui.theme.SpeedDownload
 import com.flymero.mifimanager.ui.theme.SpeedUpload
 import com.flymero.mifimanager.ui.theme.Success
-import com.flymero.mifimanager.ui.theme.AppColors
 import com.flymero.mifimanager.ui.theme.Warning
 import com.flymero.mifimanager.ui.theme.mifiDefaultSpatialSpec
 import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
@@ -155,8 +161,7 @@ private data class DashboardDragOverlay(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
-    viewModel: DashboardViewModel = hiltViewModel(),
-    onOpenPlanDetail: () -> Unit = {}
+    viewModel: DashboardViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsState()
     val status = state.statusInfo
@@ -168,6 +173,7 @@ fun DashboardScreen(
 
     var isEditingCards by rememberSaveable { mutableStateOf(false) }
     var showAddCards by rememberSaveable { mutableStateOf(false) }
+    var showPlanDetails by rememberSaveable { mutableStateOf(false) }
     var showEditDragHint by rememberSaveable { mutableStateOf(false) }
     var dashboardScrollViewportBounds by remember { mutableStateOf<Rect?>(null) }
     var dashboardDragOverlay by remember { mutableStateOf<DashboardDragOverlay?>(null) }
@@ -198,23 +204,25 @@ fun DashboardScreen(
         batteryPercent <= 50 -> BatteryMedium
         else -> Success
     }
-    val connectionChipText = when {
-        !state.routerReachable && state.lastReachableAtLeastOnce -> "不可达"
-        homepage.connectDisconnect == "cellular" -> "已连接"
-        else -> "未连接"
+    val connectionStatus = state.connectionStatus
+    val connectionDescription = when (connectionStatus) {
+        DashboardConnectionStatus.Connected -> "已连接"
+        DashboardConnectionStatus.Disconnected -> "已断开"
+        DashboardConnectionStatus.Waiting -> "等待连接数据"
+        DashboardConnectionStatus.Unreachable -> "路由器不可达"
+        DashboardConnectionStatus.Unstable -> "连接状态更新失败"
+        DashboardConnectionStatus.Switching -> "正在切换连接"
     }
-    val connectionChipColor = when {
-        !state.routerReachable && state.lastReachableAtLeastOnce -> Warning
-        homepage.connectDisconnect == "cellular" -> Success
+    val connectionColor = when (connectionStatus) {
+        DashboardConnectionStatus.Connected -> Success
+        DashboardConnectionStatus.Disconnected -> ErrorLight
         else -> Warning
     }
-    val connectionChipContainer = when {
-        !state.routerReachable && state.lastReachableAtLeastOnce -> AppColors.warningContainer()
-        homepage.connectDisconnect == "cellular" -> AppColors.successContainer()
-        else -> AppColors.warningContainer()
-    }
-    val animatedChipColor by animateColorAsState(connectionChipColor, tween(300), label = "chipColor")
-    val animatedChipContainer by animateColorAsState(connectionChipContainer, tween(300), label = "chipContainer")
+    val animatedConnectionColor by animateColorAsState(
+        targetValue = connectionColor,
+        animationSpec = mifiFastEffectsSpec(),
+        label = "connection-dot-color"
+    )
     val animatedBattery by animateIntAsState(batteryPercent, tween(500), label = "battery")
     val animatedSignal by animateIntAsState(signalQuality, tween(400), label = "signal")
     val carrierName = formatCarrierName(homepage.networkName).ifEmpty { "未知" }
@@ -244,7 +252,7 @@ fun DashboardScreen(
             showPlanHint = state.showPlanHint,
             onOpenPlan = {
                 viewModel.markPlanHintSeen()
-                onOpenPlanDetail()
+                showPlanDetails = true
             },
             onToggleCellular = viewModel::toggleCellular
         )
@@ -292,10 +300,11 @@ fun DashboardScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            StatusChip(
-                                text = connectionChipText,
-                                color = animatedChipColor,
-                                containerColor = animatedChipContainer
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .background(animatedConnectionColor, CircleShape)
+                                    .semantics { contentDescription = "连接状态：$connectionDescription" }
                             )
                         }
                     }
@@ -375,12 +384,20 @@ fun DashboardScreen(
             )
         }
     }
+
+    if (showPlanDetails) {
+        PackageDetailBottomSheet(
+            viewModel = viewModel,
+            onDismiss = { showPlanDetails = false }
+        )
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PackageDetailScreen(
-    viewModel: DashboardViewModel = hiltViewModel(),
-    onBack: () -> Unit = {}
+private fun PackageDetailBottomSheet(
+    viewModel: DashboardViewModel,
+    onDismiss: () -> Unit
 ) {
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
@@ -389,20 +406,33 @@ fun PackageDetailScreen(
     var displayCount by rememberSaveable { mutableStateOf(10) }
     val planDetailListState = rememberLazyListState()
     val orderListState = rememberLazyListState()
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+    val scope = rememberCoroutineScope()
     val spatialSpec = mifiDefaultSpatialSpec<IntOffset>()
     val effectsSpec = mifiFastEffectsSpec<Float>()
-
-    BackHandler(enabled = showOrders) {
+    val returnToPlan = {
         showOrders = false
         displayCount = 10
     }
+    val closeSheet: () -> Unit = {
+        scope.launch {
+            sheetState.hide()
+            if (!sheetState.isVisible) onDismiss()
+        }
+    }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.fillMaxHeight(),
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !showOrders)
     ) {
+        BackHandler(enabled = showOrders, onBack = returnToPlan)
+
         AnimatedContent(
             targetState = showOrders,
+            modifier = Modifier.fillMaxSize(),
             label = "planDetailContent",
             transitionSpec = {
                 val direction = if (targetState) {
@@ -422,10 +452,7 @@ fun PackageDetailScreen(
                     listState = orderListState,
                     displayCount = displayCount,
                     onLoadMore = { displayCount += 10 },
-                    onClose = {
-                        showOrders = false
-                        displayCount = 10
-                    }
+                    onClose = returnToPlan
                 )
             } else if (plan != null) {
                 PackageDetailSheet(
@@ -434,14 +461,14 @@ fun PackageDetailScreen(
                     isRefreshing = state.isPlanRefreshing,
                     listState = planDetailListState,
                     onRefresh = viewModel::refreshPlanManually,
-                    onClose = onBack,
+                    onClose = closeSheet,
                     onShowOrders = {
                         viewModel.fetchOrders()
                         showOrders = true
                     }
                 )
             } else {
-                MissingPlanDetail(onBack = onBack)
+                MissingPlanDetail(onBack = closeSheet)
             }
         }
     }
@@ -455,7 +482,7 @@ private fun MissingPlanDetail(onBack: () -> Unit) {
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        DetailHeader(title = "套餐详情", onBack = onBack)
+        DetailHeader(title = "套餐详情", onBack = onBack, isDismissAction = true)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -894,6 +921,7 @@ private fun DashboardCardContent(
 ) {
     when (card) {
         DashboardCardType.DeviceStatus -> DeviceStatusDashboardCard(
+            editMode = editMode,
             status = status,
             signalText = signalText,
             signalColor = signalColor,
@@ -905,6 +933,7 @@ private fun DashboardCardContent(
             carrierLogo = carrierLogo
         )
         DashboardCardType.NetworkSpeed -> NetworkSpeedDashboardCard(
+            editMode = editMode,
             status = status,
             speedSamples = speedSamples
         )
@@ -914,7 +943,7 @@ private fun DashboardCardContent(
             showPlanHint = showPlanHint,
             onOpenPlan = onOpenPlan
         )
-        DashboardCardType.TrafficStats -> TrafficStatsDashboardCard(stats = stats)
+        DashboardCardType.TrafficStats -> TrafficStatsDashboardCard(editMode = editMode, stats = stats)
         DashboardCardType.NetworkConnection -> NetworkConnectionDashboardCard(
             editMode = editMode,
             homepage = homepage,
@@ -930,6 +959,7 @@ private fun DashboardCardContent(
 
 @Composable
 private fun DeviceStatusDashboardCard(
+    editMode: Boolean,
     status: StatusInfo,
     signalText: String,
     signalColor: Color,
@@ -940,7 +970,7 @@ private fun DeviceStatusDashboardCard(
     carrierName: String,
     carrierLogo: Int?
 ) {
-    SectionCard {
+    SectionCard(pressFeedbackEnabled = !editMode) {
         CardTitle("设备状态")
         val batteryIcon = when {
             status.batteryCharging == "1" -> Icons.Default.BatteryChargingFull
@@ -951,6 +981,7 @@ private fun DeviceStatusDashboardCard(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 DashboardMetricCard(
                     title = "信号强度",
+                    pressFeedbackEnabled = !editMode,
                     primary = signalText,
                     secondary = "${status.rssi} dBm",
                     footnote = "$animatedSignal 格",
@@ -960,6 +991,7 @@ private fun DeviceStatusDashboardCard(
                 )
                 DashboardMetricCard(
                     title = "电量",
+                    pressFeedbackEnabled = !editMode,
                     primary = "$animatedBattery%",
                     secondary = if (status.batteryCharging == "1") "充电中" else if (batteryPercent <= 20) "低电量" else "状态正常",
                     icon = batteryIcon,
@@ -970,6 +1002,7 @@ private fun DeviceStatusDashboardCard(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 DashboardMetricCard(
                     title = "运营商",
+                    pressFeedbackEnabled = !editMode,
                     primary = carrierName,
                     icon = if (carrierLogo == null) Icons.Default.Language else null,
                     iconContent = carrierLogo?.let { logo ->
@@ -985,6 +1018,7 @@ private fun DeviceStatusDashboardCard(
                 )
                 DashboardMetricCard(
                     title = "在线设备",
+                    pressFeedbackEnabled = !editMode,
                     primary = "${status.wifiClientsNum} 台",
                     icon = Icons.Default.Devices,
                     modifier = Modifier.weight(1f)
@@ -993,6 +1027,7 @@ private fun DeviceStatusDashboardCard(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 DashboardMetricCard(
                     title = "下载速率",
+                    pressFeedbackEnabled = !editMode,
                     primary = status.formattedSpeed(status.rxSpeed),
                     icon = Icons.Default.ArrowDownward,
                     accentColor = SpeedDownload,
@@ -1000,6 +1035,7 @@ private fun DeviceStatusDashboardCard(
                 )
                 DashboardMetricCard(
                     title = "上传速率",
+                    pressFeedbackEnabled = !editMode,
                     primary = status.formattedSpeed(status.txSpeed),
                     icon = Icons.Default.ArrowUpward,
                     accentColor = SpeedUpload,
@@ -1012,11 +1048,12 @@ private fun DeviceStatusDashboardCard(
 
 @Composable
 private fun NetworkSpeedDashboardCard(
+    editMode: Boolean,
     status: StatusInfo,
     speedSamples: List<SpeedSample>
 ) {
     val currentTotalSpeed = (status.rxSpeed.toLongOrNull() ?: 0L) + (status.txSpeed.toLongOrNull() ?: 0L)
-    SectionCard {
+    SectionCard(pressFeedbackEnabled = !editMode) {
         CardTitle(
             title = "网络速度",
             trailing = {
@@ -1036,11 +1073,13 @@ private fun NetworkSpeedDashboardCard(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             DashboardStatCard(
                 title = "下载",
+                pressFeedbackEnabled = !editMode,
                 value = status.formattedSpeed(status.rxSpeed),
                 modifier = Modifier.weight(1f)
             )
             DashboardStatCard(
                 title = "上传",
+                pressFeedbackEnabled = !editMode,
                 value = status.formattedSpeed(status.txSpeed),
                 modifier = Modifier.weight(1f)
             )
@@ -1199,7 +1238,10 @@ private fun PlanUsageDashboardCard(
         return
     }
 
-    SectionCard(onClick = if (editMode) null else onOpenPlan) {
+    SectionCard(
+        onClick = if (editMode) null else onOpenPlan,
+        pressFeedbackEnabled = !editMode
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1266,18 +1308,20 @@ private fun PlanUsageDashboardCard(
 }
 
 @Composable
-private fun TrafficStatsDashboardCard(stats: StatisticsInfo) {
-    SectionCard {
+private fun TrafficStatsDashboardCard(editMode: Boolean, stats: StatisticsInfo) {
+    SectionCard(pressFeedbackEnabled = !editMode) {
         CardTitle("用量统计")
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 DashboardStatCard(
                     title = "本次下载",
+                    pressFeedbackEnabled = !editMode,
                     value = stats.formattedCurrentTraffic().first,
                     modifier = Modifier.weight(1f)
                 )
                 DashboardStatCard(
                     title = "本次上传",
+                    pressFeedbackEnabled = !editMode,
                     value = stats.formattedCurrentTraffic().second,
                     modifier = Modifier.weight(1f)
                 )
@@ -1285,11 +1329,13 @@ private fun TrafficStatsDashboardCard(stats: StatisticsInfo) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 DashboardStatCard(
                     title = "累计下载",
+                    pressFeedbackEnabled = !editMode,
                     value = stats.formattedTotalTraffic().first,
                     modifier = Modifier.weight(1f)
                 )
                 DashboardStatCard(
                     title = "累计上传",
+                    pressFeedbackEnabled = !editMode,
                     value = stats.formattedTotalTraffic().second,
                     modifier = Modifier.weight(1f)
                 )
@@ -1309,7 +1355,7 @@ private fun NetworkConnectionDashboardCard(
     lastReachableAtLeastOnce: Boolean,
     onToggleCellular: (Boolean) -> Unit
 ) {
-    SectionCard {
+    SectionCard(pressFeedbackEnabled = !editMode) {
         CardTitle("网络连接")
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1403,6 +1449,7 @@ private fun AddDashboardCardsSheet(
 private fun DashboardMetricCard(
     title: String,
     primary: String,
+    pressFeedbackEnabled: Boolean,
     modifier: Modifier = Modifier,
     secondary: String? = null,
     footnote: String? = null,
@@ -1411,7 +1458,9 @@ private fun DashboardMetricCard(
     iconContent: (@Composable () -> Unit)? = null
 ) {
     Surface(
-        modifier = modifier.height(122.dp),
+        modifier = modifier
+            .height(122.dp)
+            .cardPressFeedback(shape = MaterialTheme.shapes.large, enabled = pressFeedbackEnabled),
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceVariant
     ) {
@@ -1486,10 +1535,14 @@ private fun DashboardMetricCard(
 private fun DashboardStatCard(
     title: String,
     value: String,
+    pressFeedbackEnabled: Boolean,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier,
+        modifier = modifier.cardPressFeedback(
+            shape = MaterialTheme.shapes.large,
+            enabled = pressFeedbackEnabled
+        ),
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
@@ -1517,6 +1570,7 @@ private fun DashboardStatCard(
 private fun DetailHeader(
     title: String,
     onBack: () -> Unit,
+    isDismissAction: Boolean = false,
     action: (@Composable () -> Unit)? = null
 ) {
     Row(
@@ -1526,8 +1580,8 @@ private fun DetailHeader(
     ) {
         IconButton(shapes = IconButtonDefaults.shapes(), onClick = onBack) {
             Icon(
-                Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "返回"
+                if (isDismissAction) Icons.Default.Close else Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = if (isDismissAction) "关闭套餐详情" else "返回"
             )
         }
         Text(
@@ -1640,7 +1694,10 @@ private fun PackageDetailSheet(
 ) {
     val daysLeft = plan.daysUntilExpire()
     val dailyBudget = plan.dailyBudget()
-    val dailyAverage = plan.dailyAverageUsage()
+    val usageDetailRows = buildList {
+        daysLeft?.let { add("距离到期" to "$it 天") }
+        dailyBudget?.let { add("预计每日可用" to it) }
+    }
     val planRows = buildList {
         plan.balance.takeIf { it.isNotBlank() }?.let { add("账户余额" to "¥$it") }
         plan.operator.takeIf { it.isNotBlank() }?.let { add("运营商" to formatCarrierName(it)) }
@@ -1648,6 +1705,7 @@ private fun PackageDetailSheet(
         plan.paymentTypeText.takeIf { it.isNotBlank() }?.let { add("支付方式" to it) }
     }
     val equipment = plan.equipment
+    val rechargeNo = equipment?.devNo?.takeIf { it.isNotBlank() }
     val equipmentRows = equipment?.let {
         buildList {
             add("设备状态" to if (it.deviceStatus == 1) "在线" else "离线")
@@ -1662,7 +1720,7 @@ private fun PackageDetailSheet(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item(key = "header") {
-            DetailHeader(title = "套餐详情", onBack = onClose) {
+            DetailHeader(title = "套餐详情", onBack = onClose, isDismissAction = true) {
                 TextButton(
                     shapes = ButtonDefaults.shapes(),
                     contentPadding = ButtonDefaults.TextButtonContentPadding,
@@ -1711,7 +1769,7 @@ private fun PackageDetailSheet(
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "已使用",
+                                text = "使用进度",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1725,11 +1783,6 @@ private fun PackageDetailSheet(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "总流量 ${plan.totalFormatted()}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -1749,7 +1802,7 @@ private fun PackageDetailSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "剩余 ${plan.remainFormatted()}",
+                            text = "总流量 ${plan.totalFormatted()}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1758,43 +1811,30 @@ private fun PackageDetailSheet(
             }
         }
 
-        item(key = "usage-details") {
-            Surface(
-                shape = MaterialTheme.shapes.extraLarge,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+        if (usageDetailRows.isNotEmpty() || rechargeNo != null) {
+            item(key = "usage-details") {
+                Surface(
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
                 ) {
-                    KeyValueRow(label = "总流量", value = plan.totalFormatted())
-                    SectionDivider()
-                    KeyValueRow(label = "已使用", value = plan.usedFormatted())
-                    SectionDivider()
-                    KeyValueRow(label = "剩余流量", value = plan.remainFormatted())
-                    SectionDivider()
-                    KeyValueRow(label = "日均使用", value = dailyAverage ?: "--")
-                    daysLeft?.let {
-                        SectionDivider()
-                        KeyValueRow(label = "距离到期", value = "$it 天")
-                    }
-                    dailyBudget?.let {
-                        SectionDivider()
-                        KeyValueRow(label = "预计每日可用", value = it)
-                    }
-                    SectionDivider()
-                    KeyValueRow(label = "使用进度", value = "${"%.2f".format(plan.usagePercent())}%")
-                    SectionDivider()
-                    KeyValueRow(label = "到期时间", value = plan.expiretime)
-                    equipment?.takeIf { it.devNo.isNotBlank() }?.let {
-                        SectionDivider()
-                        CopyableKeyValueRow(
-                            label = "充值号",
-                            value = it.devNo,
-                            clipLabel = "recharge_no",
-                            context = context
-                        )
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        usageDetailRows.forEachIndexed { index, (label, value) ->
+                            if (index > 0) SectionDivider()
+                            KeyValueRow(label = label, value = value)
+                        }
+                        rechargeNo?.let {
+                            if (usageDetailRows.isNotEmpty()) SectionDivider()
+                            CopyableKeyValueRow(
+                                label = "充值号",
+                                value = it,
+                                clipLabel = "recharge_no",
+                                context = context
+                            )
+                        }
                     }
                 }
             }
@@ -1904,36 +1944,6 @@ private fun PlanInfo.dailyBudget(): String? {
         remainPerDayMb >= 1024 -> "%.2f GB/天".format(remainPerDayMb / 1024)
         else -> "%.0f MB/天".format(ceil(remainPerDayMb))
     }
-}
-
-private fun PlanInfo.dailyAverageUsage(): String? {
-    val daysLeft = daysUntilExpire() ?: return null
-    val totalDays = packageDurationDays() ?: return null
-    val usedDays = (totalDays - daysLeft).coerceAtLeast(1)
-    return formatDailyMb(usedAmount() / usedDays)
-}
-
-private fun PlanInfo.packageDurationDays(): Int? {
-    val name = packageName
-    Regex("""(\d+)\s*(天|日)""").find(name)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
-        return it
-    }
-    Regex("""(\d+)\s*(个月|月)""").find(name)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
-        return it * 30
-    }
-    Regex("""(\d+)\s*年""").find(name)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
-        return it * 365
-    }
-    return when {
-        name.contains("月") -> 30
-        name.contains("年") -> 365
-        else -> null
-    }
-}
-
-private fun formatDailyMb(mb: Double): String = when {
-    mb >= 1024 -> "%.2f GB/天".format(mb / 1024)
-    else -> "%.0f MB/天".format(ceil(mb))
 }
 
 private fun formatUptime(totalSeconds: Long): String {

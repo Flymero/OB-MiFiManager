@@ -144,9 +144,9 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
     }
 
     val securityModes = securityModeOptions()
-    val autoOffError = autoOffMinutesError(autoOffEnabled, autoOffMinutes)
-    val clientsError = RouterValidation.maxClientsError(state.wlanInfo, maxClients)
-    val securityError = RouterValidation.wifiSecurityError(state.securityInfo, ssid, password, selectedMode)
+    val autoOffError = if (state.wlanReady) autoOffMinutesError(autoOffEnabled, autoOffMinutes) else null
+    val clientsError = if (state.wlanReady) RouterValidation.maxClientsError(state.wlanInfo, maxClients) else null
+    val securityError = if (state.securityReady) RouterValidation.wifiSecurityError(state.securityInfo, ssid, password, selectedMode) else null
 
     ExpressiveRefreshBox(refreshing = state.isRefreshing, onRefresh = viewModel::refresh, enabled = !state.isSaving) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -163,8 +163,6 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                 fontWeight = FontWeight.SemiBold
             )
 
-            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-
             SectionCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -178,7 +176,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "切换后立即保存，关闭会断开 WiFi",
+                            text = if (state.wlanReady) "切换后立即保存，关闭会断开 WiFi" else "--",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -218,6 +216,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                     OutlinedButton(
                         contentPadding = ButtonDefaults.ContentPadding,
                         onClick = { showSecurityModeSheet = true },
+                        enabled = state.canEditSecurity,
                         modifier = Modifier.fillMaxWidth(),
                         shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
                     ) {
@@ -233,7 +232,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Switch(checked = !ssidBroadcast, onCheckedChange = { ssidBroadcast = !it })
+                        Switch(checked = state.securityReady && !ssidBroadcast, onCheckedChange = { ssidBroadcast = !it }, enabled = state.canEditSecurity)
                     }
 
                     Surface(
@@ -287,15 +286,15 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = if (autoChannel) "路由器自动选择最佳信道" else "手动指定信道和带宽",
+                            text = if (!state.wlanReady) "--" else if (autoChannel) "路由器自动选择最佳信道" else "手动指定信道和带宽",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(checked = autoChannel, onCheckedChange = { autoChannel = it })
+                    Switch(checked = state.wlanReady && autoChannel, onCheckedChange = { autoChannel = it }, enabled = state.canEditWlan)
                 }
                 AnimatedVisibility(
-                    visible = !autoChannel,
+                    visible = state.wlanReady && !autoChannel,
                     enter = fadeIn(mifiFastEffectsSpec()) + expandVertically(mifiFastSpatialSpec()),
                     exit = fadeOut(mifiFastEffectsSpec()) + shrinkVertically(mifiFastSpatialSpec())
                 ) {
@@ -322,14 +321,14 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                     label = { Text("最大连接数") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    supportingText = { Text(clientsError ?: "支持 1–${state.wlanInfo.maxClientsLimit()} 台设备") },
+                    supportingText = { Text(clientsError ?: state.wlanInfo.maxClientsLimit()?.let { "支持 1–$it 台设备" } ?: "--") },
                     isError = clientsError != null,
                     shape = MaterialTheme.shapes.large
                 )
                 SectionDivider()
-                KeyValueRow("Beacon 周期", "${state.wlanInfo.beaconPeriod} ms")
+                KeyValueRow("Beacon 周期", state.wlanInfo.beaconPeriod.takeIf { it.isNotBlank() }?.let { "$it ms" } ?: "--")
                 SectionDivider()
-                KeyValueRow("DTIM 间隔", state.wlanInfo.dtimInterval)
+                KeyValueRow("DTIM 间隔", state.wlanInfo.dtimInterval.ifBlank { "--" })
                 SectionDivider()
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -341,7 +340,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Switch(checked = apIsolate, onCheckedChange = { apIsolate = it })
+                    Switch(checked = state.wlanReady && apIsolate, onCheckedChange = { apIsolate = it }, enabled = state.canEditWlan)
                 }
                 Button(
                     contentPadding = ButtonDefaults.ContentPadding,
@@ -376,13 +375,14 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = if (autoOffEnabled) "按设备的自动关闭设置执行" else "当前不启用定时关闭",
+                            text = if (!state.wlanReady) "--" else if (autoOffEnabled) "按设备的自动关闭设置执行" else "当前不启用定时关闭",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Switch(
-                        checked = autoOffEnabled,
+                        checked = state.wlanReady && autoOffEnabled,
+                        enabled = state.canEditWlan,
                         onCheckedChange = {
                             autoOffEnabled = it
                             if (it && autoOffMinutes.isBlank()) autoOffMinutes = "10"
@@ -531,7 +531,7 @@ private fun securityModeOptions(): List<SecurityModeOption> = listOf(
 )
 
 private fun securityModeLabel(value: String): String =
-    securityModeOptions().firstOrNull { it.value == value }?.label ?: value
+    securityModeOptions().firstOrNull { it.value == value }?.label ?: value.ifBlank { "--" }
 
 @Composable
 private fun WpsCard(

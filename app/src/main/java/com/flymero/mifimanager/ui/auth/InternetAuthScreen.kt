@@ -104,8 +104,6 @@ fun InternetAuthScreen(viewModel: InternetAuthViewModel = hiltViewModel()) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-
             if (state.terminals.isEmpty()) {
                 Column(
                     modifier = Modifier
@@ -115,13 +113,13 @@ fun InternetAuthScreen(viewModel: InternetAuthViewModel = hiltViewModel()) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
+                    if (state.ready) Icon(
                         Icons.Default.Check,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "暂无需要认证的设备",
+                        text = if (state.ready) "暂无需要认证的设备" else "--",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -86,10 +86,6 @@ fun SignalContent(state: SignalState) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
 
-        state.error?.let { message ->
-            Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-        }
-
         SectionCard {
             CardTitle("信号质量")
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

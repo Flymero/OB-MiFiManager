@@ -25,6 +25,12 @@ class TrafficViewModel @Inject constructor(
     private val _state = MutableStateFlow(TrafficState())
     val state: StateFlow<TrafficState> = _state
 
+    init {
+        repository.observeReadFailures(viewModelScope) { failed ->
+            if ("*" in failed || "getStatisticsInfo" in failed) _state.value = _state.value.copy(stats = StatisticsInfo(), isLoading = false)
+        }
+    }
+
     private var polling: Job? = null
     fun setActive(active: Boolean) {
         polling?.cancel()
@@ -35,7 +41,7 @@ class TrafficViewModel @Inject constructor(
 
     private suspend fun refresh() {
         val result = repository.getStatisticsInfo()
-        val newStats = result.getOrDefault(_state.value.stats)
+        val newStats = result.getOrDefault(StatisticsInfo())
         if (newStats != _state.value.stats || _state.value.isLoading) {
             _state.value = _state.value.copy(
                 stats = newStats,

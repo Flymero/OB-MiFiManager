@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 import javax.inject.Inject
 
 data class DeviceState(
@@ -45,7 +46,9 @@ data class DeviceState(
     val operationPhase: OperationPhase = OperationPhase.Idle,
     val operationMessage: String? = null,
     val operationAffectsConnection: Boolean = false
-)
+) {
+    val isReconnecting get() = operationInProgress && operationAffectsConnection
+}
 
 @HiltViewModel
 class DeviceViewModel @Inject constructor(
@@ -55,12 +58,27 @@ class DeviceViewModel @Inject constructor(
 ) : ViewModel() {
     private val _state = MutableStateFlow((repository.snapshot<DeviceState>("settings") ?: DeviceState()).copy(
         isRefreshing = false, operationInProgress = repository.operations.busy,
-        operationPhase = repository.operations.state.value.phase, operationMessage = repository.operations.state.value.message))
+        operationPhase = repository.operations.state.value.phase, operationMessage = repository.operations.state.value.message,
+        operationAffectsConnection = repository.operations.state.value.let { it.owner == "settings" && it.reconnecting }))
     val state: StateFlow<DeviceState> = _state
 
     private val dataGeneration = repository.generation
     private var mutationToken: Long? = null
+    private var carrierRefresh: Job? = null
     init {
+        repository.observeReadFailures(viewModelScope) { failed ->
+            val all = "*" in failed
+            var current = _state.value
+            if (all || "getHomepageInfo" in failed) current = current.copy(homepageInfo = HomepageInfo())
+            if (all || "getWanInfo" in failed) current = current.copy(wanInfo = WanInfo(), wanReady = false)
+            if (all || "getDhcpInfo" in failed) current = current.copy(dhcpInfo = DhcpInfo(), dhcpReady = false)
+            if (all || "getApnProfileInfo" in failed) current = current.copy(apnInfo = ApnProfileInfo(), apnReady = false)
+            if (all || "getSimInfo" in failed) current = current.copy(simInfo = SimInfo(), simReady = false)
+            if (all || "getFirmwareInfo" in failed) current = current.copy(firmwareInfo = FirmwareInfo())
+            if (all || "getWlanMacFiltersInfo" in failed) current = current.copy(macFiltersInfo = WlanMacFiltersInfo(), macFiltersReady = false)
+            if (all) current = current.copy(routerReachable = false, isLoading = false)
+            _state.value = current
+        }
         viewModelScope.launch { state.collect { repository.saveSnapshot("settings", it.copy(actionResult = null), dataGeneration) } }
         viewModelScope.launch {
             repository.planState.collect { plan ->
@@ -69,10 +87,11 @@ class DeviceViewModel @Inject constructor(
         }
         viewModelScope.launch {
             repository.operations.state.collect { operation ->
-                val updated = if (operation.phase == OperationPhase.Confirmed)
+                val updated = if (operation.phase == OperationPhase.Confirmed && operation.owner == "settings")
                     repository.snapshot<DeviceState>("settings") ?: _state.value else _state.value
                 _state.value = updated.copy(actionResult = _state.value.actionResult, operationPhase = operation.phase,
-                    operationInProgress = operation.phase == OperationPhase.Pending, operationMessage = operation.message)
+                    operationInProgress = operation.phase == OperationPhase.Pending, operationMessage = operation.message,
+                    operationAffectsConnection = operation.owner == "settings" && operation.reconnecting)
             }
         }
         viewModelScope.launch {
@@ -90,7 +109,7 @@ class DeviceViewModel @Inject constructor(
         }
     }
 
-    private suspend fun loadRouter() = coroutineScope {
+    private suspend fun loadRouter(): Boolean = coroutineScope {
         val homeRequest = async { repository.getHomepageInfo() }
         val wanRequest = async { repository.getWanInfo() }
         val dhcpRequest = async { repository.getDhcpInfo() }
@@ -109,12 +128,13 @@ class DeviceViewModel @Inject constructor(
             "APN" to apn, "SIM" to sim, "固件" to firmware, "MAC 过滤" to mac)
         val failed = results.filter { it.second.isFailure }.map { it.first }
         val reachable = results.any { it.second.isSuccess }
+        if (!reachable) repository.invalidateLocalData()
         val old = _state.value
         _state.value = old.copy(
-            homepageInfo = home.getOrDefault(old.homepageInfo), wanInfo = wan.getOrDefault(old.wanInfo),
-            dhcpInfo = dhcp.getOrDefault(old.dhcpInfo), apnInfo = apn.getOrDefault(old.apnInfo),
-            simInfo = sim.getOrDefault(old.simInfo), firmwareInfo = firmware.getOrDefault(old.firmwareInfo),
-            macFiltersInfo = mac.getOrDefault(old.macFiltersInfo),
+            homepageInfo = home.getOrDefault(HomepageInfo()), wanInfo = wan.getOrDefault(WanInfo()),
+            dhcpInfo = dhcp.getOrDefault(DhcpInfo()), apnInfo = apn.getOrDefault(ApnProfileInfo()),
+            simInfo = sim.getOrDefault(SimInfo()), firmwareInfo = firmware.getOrDefault(FirmwareInfo()),
+            macFiltersInfo = mac.getOrDefault(WlanMacFiltersInfo()),
             wanReady = wan.isSuccess, dhcpReady = dhcp.isSuccess, apnReady = apn.isSuccess,
             simReady = sim.isSuccess, macFiltersReady = mac.isSuccess,
             routerReachable = reachable, hasLoadedRouter = old.hasLoadedRouter || reachable,
@@ -123,6 +143,7 @@ class DeviceViewModel @Inject constructor(
             isLoading = false,
             readError = failed.takeIf { it.isNotEmpty() }?.joinToString("、")?.plus("读取失败，对应设置暂不可修改")
         )
+        failed.isEmpty()
     }
 
 
@@ -135,11 +156,12 @@ class DeviceViewModel @Inject constructor(
     }
 
     private fun perform(label: String, ready: Boolean, affectsConnection: Boolean = false,
-        write: suspend () -> Result<ApiResult>, verify: (suspend () -> Boolean)? = null) {
+        write: suspend () -> Result<ApiResult>, verify: suspend () -> Boolean,
+        onConfirmed: () -> Unit = {}) {
         if (!beginOperation(label, ready, affectsConnection)) return
         val token = mutationToken
         var failure: String? = null
-        repository.operations.start(label, if (affectsConnection) 90_000 else 15_000,
+        repository.operations.start(label, timeout = null, owner = "settings", reconnecting = affectsConnection,
             submit = {
                 val result = write()
                 val accepted = result.getOrNull()?.isSuccess == true || isUncertainWriteFailure(result.exceptionOrNull())
@@ -147,17 +169,16 @@ class DeviceViewModel @Inject constructor(
                 accepted && !repository.sessionExpired.value
             },
             verify = {
-                val matches = !repository.sessionExpired.value && (verify?.invoke() == true)
+                val matches = !repository.sessionExpired.value && verify()
+                val recovered = !repository.operations.state.value.reconnecting || (matches && loadRouter())
                 repository.saveSnapshot("settings", _state.value.copy(actionResult = null), dataGeneration)
-                matches
+                matches && recovered
             },
             onResult = { success, text ->
                 _state.value = _state.value.copy(isMacFilterSyncing = false, operationAffectsConnection = false)
                 repository.releaseMutation(token)
                 repository.saveSnapshot("settings", _state.value.copy(operationInProgress = false, actionResult = null), dataGeneration)
-                val result = if (success) "$label 成功" else failure ?: text.replace("尚未确认", "待确认")
-                message(result)
-                globalMessageBus.post(result)
+                if (success) onConfirmed() else message(failure ?: text)
             }
         )
     }
@@ -165,12 +186,12 @@ class DeviceViewModel @Inject constructor(
     fun setNetworkMode(mode: String) {
         val allowed = _state.value.wanInfo.supportedNetworkModes()
         if (mode !in allowed) { message("设备不支持此网络模式"); return }
-        perform("切换网络模式", _state.value.wanReady, true,
+        perform("切换网络模式", _state.value.wanReady,
             write = { repository.setNetworkMode(_state.value.wanInfo, mode) }, verify = {
                 confirm {
                     val read = repository.getWanInfo()
-                    _state.value = _state.value.copy(wanInfo = read.getOrDefault(_state.value.wanInfo), wanReady = read.isSuccess)
-                    read.getOrNull()?.nwMode == mode && (mode == "7" || repository.getWanPdpContextInfo().getOrNull()?.activeContext() != null)
+                    _state.value = _state.value.copy(wanInfo = read.getOrDefault(WanInfo()), wanReady = read.isSuccess)
+                    read.getOrNull()?.nwMode == mode
                 }
             })
     }
@@ -179,15 +200,33 @@ class DeviceViewModel @Inject constructor(
         if (simId != "4" && _state.value.simInfo.simList.none { it.simId == simId && it.isPresent() && !it.isBanned() }) {
             message("该 SIM 不可用"); return
         }
-        perform("切换 SIM", _state.value.simReady, true,
-            write = { if (simId == "4") repository.setSimConfig("0") else repository.setSimConfig("1", simId) }, verify = {
+        perform("切换 SIM", _state.value.simReady,
+            write = {
+                carrierRefresh?.cancel()
+                _state.value = _state.value.copy(homepageInfo = _state.value.homepageInfo.copy(networkName = ""))
+                if (simId == "4") repository.setSimConfig("0") else repository.setSimConfig("1", simId)
+            }, verify = {
                 confirm {
                     val read = repository.getSimInfo()
-                    _state.value = _state.value.copy(simInfo = read.getOrDefault(_state.value.simInfo), simReady = read.isSuccess)
+                    _state.value = _state.value.copy(simInfo = read.getOrDefault(SimInfo()), simReady = read.isSuccess)
                     read.getOrNull()?.let { info ->
                         if (simId == "4") info.switchMode == "0"
                         else info.switchMode == "1" && info.soleSimId == simId && info.currentSimId == simId && info.currentSimBanned != "1"
-                    } == true && repository.getWanPdpContextInfo().getOrNull()?.activeContext() != null
+                    } == true
+                }
+            }, onConfirmed = {
+                // Carrier enrichment runs after completion and never gates switching or queries plans.
+                val confirmedSim = _state.value.simInfo.currentSimId
+                carrierRefresh = repository.sessionScope.launch {
+                    val home = repository.getHomepageInfo(fresh = true).getOrDefault(HomepageInfo())
+                    if (dataGeneration == repository.generation && _state.value.simInfo.currentSimId == confirmedSim) {
+                        val card = _state.value.simInfo.simList.firstOrNull { it.simId == confirmedSim }
+                        val carrierMatches = card != null &&
+                            ((card.simIccid.isNotBlank() && home.iccid == card.simIccid) ||
+                                (card.simImsi.isNotBlank() && home.imsi == card.simImsi))
+                        _state.value = _state.value.copy(homepageInfo = if (carrierMatches) home else home.copy(networkName = ""))
+                        repository.saveSnapshot("settings", _state.value.copy(actionResult = null), dataGeneration)
+                    }
                 }
             })
     }
@@ -197,21 +236,25 @@ class DeviceViewModel @Inject constructor(
         val token = mutationToken
         var before = -1L
         var wentOffline = false
-        repository.operations.start("重启设备", 120_000, submit = {
+        repository.operations.start("重启设备", timeout = null, owner = "settings", reconnecting = true, submit = {
             before = repository.getStatusInfo().getOrNull()?.runSeconds?.toLongOrNull() ?: -1L
             val result = repository.restartDevice()
-            _state.value = _state.value.copy(wanReady = false, dhcpReady = false, apnReady = false,
-                simReady = false, macFiltersReady = false, routerReachable = false)
-            result.getOrNull() == true || isUncertainWriteFailure(result.exceptionOrNull())
+            val accepted = result.getOrNull() == true || isUncertainWriteFailure(result.exceptionOrNull())
+            if (accepted) repository.invalidateLocalData()
+            accepted
         }, verify = {
             val read = repository.getStatusInfo()
             if (read.isFailure) wentOffline = true
             val uptime = read.getOrNull()?.runSeconds?.toLongOrNull()
             val rebooted = uptime != null && ((before >= 0 && uptime < before) || (before < 0 && wentOffline && uptime < 120))
-            if (rebooted) loadRouter()
+            val recovered = rebooted && loadRouter()
             repository.saveSnapshot("settings", _state.value.copy(actionResult = null), dataGeneration)
-            rebooted && _state.value.routerReachable
-        }, onResult = { _, text -> repository.releaseMutation(token); repository.saveSnapshot("settings", _state.value, dataGeneration); message(text); globalMessageBus.post(text) })
+            recovered
+        }, onResult = { success, text ->
+            repository.releaseMutation(token)
+            repository.saveSnapshot("settings", _state.value, dataGeneration)
+            if (!success) message(text)
+        })
     }
 
     fun restoreFactory() {
@@ -276,7 +319,7 @@ class DeviceViewModel @Inject constructor(
 
     private suspend fun confirmDhcp(predicate: (DhcpInfo) -> Boolean): Boolean = confirm {
         val read = repository.getDhcpInfo()
-        _state.value = _state.value.copy(dhcpInfo = read.getOrDefault(_state.value.dhcpInfo), dhcpReady = read.isSuccess)
+        _state.value = _state.value.copy(dhcpInfo = read.getOrDefault(DhcpInfo()), dhcpReady = read.isSuccess)
         read.getOrNull()?.let(predicate) == true
     }
 
@@ -284,7 +327,7 @@ class DeviceViewModel @Inject constructor(
 
     fun setMacBlacklistEnabled(enabled: Boolean) {
         val current = _state.value.macFiltersInfo
-        perform("设置 MAC 黑名单", canEditBlacklist(), true,
+        perform("设置 MAC 黑名单", canEditBlacklist(),
             write = { repository.setMacBlacklistEnabled(current, enabled) },
             verify = { confirmMac { it.isBlacklistMode() && it.isEnabled() == enabled } })
     }
@@ -295,7 +338,7 @@ class DeviceViewModel @Inject constructor(
         if (!RouterValidation.isMac(mac)) { message("MAC 地址无效"); return }
         if (current.normalizedCurrentDeviceMac().isBlank()) { message("无法识别当前设备，请刷新后重试"); return }
         if (normalized == current.normalizedCurrentDeviceMac()) { message("不能将当前设备加入黑名单"); return }
-        perform("添加 MAC 黑名单", canEditBlacklist(), true,
+        perform("添加 MAC 黑名单", canEditBlacklist(),
             write = { repository.addMacToBlacklist(current, normalized) },
             verify = { confirmMac { info -> info.isBlacklistMode() && info.denyList.any { RouterValidation.normalizeMac(it.mac) == normalized } } })
     }
@@ -303,7 +346,7 @@ class DeviceViewModel @Inject constructor(
     fun removeMacFromBlacklist(index: Int) {
         val current = _state.value.macFiltersInfo
         val entry = current.denyList.getOrNull(index) ?: return
-        perform("移除 MAC 黑名单", canEditBlacklist(), true,
+        perform("移除 MAC 黑名单", canEditBlacklist(),
             write = { repository.removeMacFromBlacklist(current, index) },
             verify = { confirmMac { info -> info.isBlacklistMode() && info.denyList.none { it.mac.equals(entry.mac, true) } } })
     }
@@ -313,35 +356,34 @@ class DeviceViewModel @Inject constructor(
         return try {
             confirm {
                 val read = repository.getWlanMacFiltersInfo()
-                _state.value = _state.value.copy(macFiltersInfo = read.getOrDefault(_state.value.macFiltersInfo), macFiltersReady = read.isSuccess)
+                _state.value = _state.value.copy(macFiltersInfo = read.getOrDefault(WlanMacFiltersInfo()), macFiltersReady = read.isSuccess)
                 read.getOrNull()?.let(predicate) == true
             }
         } finally { _state.value = _state.value.copy(isMacFilterSyncing = false) }
     }
 
     private suspend fun confirm(check: suspend () -> Boolean): Boolean {
-        // OperationTracker owns retries and the absolute budget; one call is one fresh observation.
+        // One valid target read confirms an operation; cellular connectivity is unrelated.
         if (repository.sessionExpired.value) return false
         return check()
     }
 
     private suspend fun confirmApn(predicate: (ApnProfileInfo) -> Boolean): Boolean {
         val read = repository.getApnProfileInfo()
-        _state.value = _state.value.copy(apnInfo = read.getOrDefault(_state.value.apnInfo), apnReady = read.isSuccess)
+        _state.value = _state.value.copy(apnInfo = read.getOrDefault(ApnProfileInfo()), apnReady = read.isSuccess)
         return read.getOrNull()?.let(predicate) == true
     }
 
     fun saveApnProfile(profileName: String, apn: String, ipType: String, authType: String, username: String, password: String) =
-        perform("保存 APN", _state.value.apnReady, true, write = {
+        perform("保存 APN", _state.value.apnReady, write = {
             repository.saveApnProfile(_state.value.apnInfo, profileName, apn, ipType, authType, username, password)
         }, verify = { confirmApn { info -> info.profileList.any { it.profileName == profileName &&
             it.apn == apn && it.ipType == ipType && it.authType() == authType &&
             it.username() == username && it.password() == password } } })
 
-    fun setDefaultApn(profileName: String) = perform("切换 APN", _state.value.apnReady, true,
+    fun setDefaultApn(profileName: String) = perform("切换 APN", _state.value.apnReady,
         write = { repository.setDefaultApn(_state.value.apnInfo, profileName) }, verify = {
-            confirmApn { it.profileList.any { profile -> profile.profileName == profileName && profile.isDefault() } } &&
-                repository.getWanPdpContextInfo().getOrNull()?.activeContext() != null
+            confirmApn { it.profileList.any { profile -> profile.profileName == profileName && profile.isDefault() } }
         })
 
     fun deleteApnProfile(profileName: String) = perform("删除 APN", _state.value.apnReady,
@@ -358,6 +400,5 @@ class DeviceViewModel @Inject constructor(
     }
 
     private fun message(value: String) { _state.value = _state.value.copy(actionResult = value) }
-    fun showOperationStatus() { _state.value.operationMessage?.let(globalMessageBus::post) }
     fun clearResult() { _state.value = _state.value.copy(actionResult = null) }
 }

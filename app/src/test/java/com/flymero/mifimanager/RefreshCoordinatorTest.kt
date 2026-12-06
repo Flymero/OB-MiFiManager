@@ -86,13 +86,13 @@ class RefreshCoordinatorTest {
         assertEquals("b", store.state.value.info!!.packageName)
     }
 
-    @Test fun successfulEmptyPlanClearsPreviousResultButFailureRetainsIt() = runTest {
+    @Test fun bothFailedAndEmptyPlanResponsesClearPreviousData() = runTest {
         var response = Result.success(PlanLoginResponse(1, data = PlanInfo(packageName = "old")))
         val store = SharedPlanStore(backgroundScope, { "a" }) { response }
         store.load()
         response = Result.failure(IllegalStateException("offline"))
         store.load(manual = true)
-        assertEquals("old", store.state.value.info!!.packageName)
+        assertNull(store.state.value.info)
         response = Result.success(PlanLoginResponse(1))
         store.load(manual = true)
         assertNull(store.state.value.info)
@@ -109,18 +109,16 @@ class RefreshCoordinatorTest {
         identity = "valid"; store.load(); assertEquals(1, count)
     }
 
-    @Test fun stableConfirmationIsGreenForExactlyTwoSeconds() = runTest {
+    @Test fun oneMatchingReadCompletesWithoutAStabilityDelay() = runTest {
         val tracker = OperationTracker(backgroundScope, MutableStateFlow(true))
         var writes = 0
         tracker.start("switch", 15_000, { writes++; true }, { true })
         runCurrent()
         assertEquals(OperationPhase.Pending, tracker.state.value.phase)
-        advanceTimeBy(4_000); runCurrent()
+        advanceTimeBy(2_000); runCurrent()
         assertEquals(OperationPhase.Confirmed, tracker.state.value.phase)
-        advanceTimeBy(1_999); runCurrent()
+        advanceTimeBy(10_000); runCurrent()
         assertEquals(OperationPhase.Confirmed, tracker.state.value.phase)
-        advanceTimeBy(1); runCurrent()
-        assertEquals(OperationPhase.Idle, tracker.state.value.phase)
         assertEquals(1, writes)
     }
 
@@ -155,7 +153,7 @@ class RefreshCoordinatorTest {
         assertEquals(1, writes)
     }
 
-    @Test fun newPendingOperationCannotBeHiddenByPreviousGreenTimer() = runTest {
+    @Test fun newOperationKeepsItsOwnPendingState() = runTest {
         val tracker = OperationTracker(backgroundScope, MutableStateFlow(true))
         tracker.start("first", 10_000, { true }, { true })
         advanceTimeBy(4_001); runCurrent()
@@ -165,7 +163,7 @@ class RefreshCoordinatorTest {
         assertEquals(OperationPhase.Pending, tracker.state.value.phase)
     }
 
-    @Test fun failedRecoveryReadKeepsRedStatusAndCanBeRetried() = runTest {
+    @Test fun failedRecoveryReadCanBeRetried() = runTest {
         var throwOnRead = false
         var correct = false
         val tracker = OperationTracker(backgroundScope, MutableStateFlow(true))
@@ -194,5 +192,38 @@ class RefreshCoordinatorTest {
         advanceTimeBy(2_001); runCurrent()
         assertEquals(0, reads)
         assertEquals(OperationPhase.Failed, tracker.state.value.phase)
+    }
+
+    @Test fun settingsRecoveryHasNoOverallDeadlineAndNeverRepeatsWrite() = runTest {
+        val foreground = MutableStateFlow(true)
+        val tracker = OperationTracker(backgroundScope, foreground)
+        var writes = 0
+        var reads = 0
+        var recovered = false
+        tracker.start("restart", null, { writes++; true }, { reads++; recovered },
+            owner = "settings", reconnecting = true)
+        advanceTimeBy(180_000); runCurrent()
+        assertTrue(tracker.busy)
+        assertTrue(tracker.state.value.reconnecting)
+        foreground.value = false
+        val before = reads
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals(before, reads)
+        recovered = true
+        foreground.value = true
+        runCurrent()
+        assertEquals(OperationPhase.Confirmed, tracker.state.value.phase)
+        assertFalse(tracker.state.value.reconnecting)
+        assertEquals(1, writes)
+    }
+
+    @Test fun explicitlyRejectedSettingsWriteEndsLoadingImmediately() = runTest {
+        val tracker = OperationTracker(backgroundScope, MutableStateFlow(true))
+        var reads = 0
+        tracker.start("restart", null, { false }, { reads++; true }, owner = "settings", reconnecting = true)
+        runCurrent()
+        assertEquals(OperationPhase.Failed, tracker.state.value.phase)
+        assertFalse(tracker.state.value.reconnecting)
+        assertEquals(0, reads)
     }
 }

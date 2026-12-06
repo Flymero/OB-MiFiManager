@@ -1,14 +1,6 @@
 package com.flymero.mifimanager.ui.device
 
 import com.flymero.mifimanager.ui.components.ExpressiveRefreshBox
-import com.flymero.mifimanager.data.repository.OperationPhase
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
-import com.flymero.mifimanager.ui.theme.Success
-import com.flymero.mifimanager.ui.theme.Warning
-import com.flymero.mifimanager.ui.theme.ErrorLight
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -135,7 +127,7 @@ fun DeviceScreen(
         if (state.isLoggedOut) onLogout()
     }
 
-    if (state.isLoading) {
+    if (state.isLoading || state.isReconnecting) {
         Column(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.Center,
@@ -171,18 +163,6 @@ fun DeviceScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(text = "设置", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    if (state.operationPhase != OperationPhase.Idle) {
-                        Box(modifier = Modifier.size(32.dp).clickable(onClick = viewModel::showOperationStatus).semantics {
-                            contentDescription = state.operationMessage ?: "操作状态"
-                        }, contentAlignment = Alignment.Center) {
-                            val dotColor = when (state.operationPhase) {
-                                OperationPhase.Pending -> Warning
-                                OperationPhase.Confirmed -> Success
-                                else -> ErrorLight
-                            }
-                            Box(Modifier.size(8.dp).background(dotColor, CircleShape))
-                        }
-                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
 
@@ -195,7 +175,12 @@ fun DeviceScreen(
                 }
             }
 
-            state.readError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (state.operationInProgress) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MiFiLoadingIndicator()
+                    Text(state.operationMessage.orEmpty(), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
 
             DeviceInfoCard(
                 homepage = homepage,
@@ -246,12 +231,14 @@ fun DeviceScreen(
             )
 
             ActionsCard(
+                enabled = state.routerReachable && !state.operationInProgress && !state.isRefreshing,
                 onChangePassword = { showPasswordDialog = true },
                 onRestart = { showRestartDialog = true },
                 onLogout = viewModel::logout
             )
 
-            DangerZoneCard(onRestoreFactory = { showResetDialog = true })
+            DangerZoneCard(enabled = state.routerReachable && !state.operationInProgress && !state.isRefreshing,
+                onRestoreFactory = { showResetDialog = true })
 
             Spacer(modifier = Modifier.height(24.dp))
         }
@@ -387,7 +374,7 @@ fun DeviceScreen(
                         showPasswordDialog = false
                         viewModel.changePassword(newPwd)
                     },
-                    enabled = newPwd.isNotEmpty() && newPwd == confirmPwd
+                    enabled = state.routerReachable && !state.operationInProgress && newPwd.isNotEmpty() && newPwd == confirmPwd
                 ) { Text("保存") }
             },
             dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = { showPasswordDialog = false }) { Text("取消") } }
@@ -526,7 +513,7 @@ private fun SimManagementCard(
     onSwitchSim: (String) -> Unit
 ) {
     ManagementCard(title = "SIM 卡管理", icon = { Icon(Icons.Default.SimCard, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }) {
-        InfoRow("当前模式", if (simInfo.switchMode == "0") "智能选网" else "指定 SIM")
+        InfoRow("当前模式", when (simInfo.switchMode) { "0" -> "智能选网"; "1" -> "指定 SIM"; else -> "--" })
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -729,11 +716,11 @@ private fun DhcpCard(
     }
 
     ManagementCard(title = "DHCP 设置") {
-        InfoRow("状态", if (dhcp.status == "1") "启用" else "禁用")
+        InfoRow("状态", when (dhcp.status) { "1" -> "启用"; "0" -> "禁用"; else -> "--" })
         InfoRow("IP 地址", dhcp.ip.ifBlank { "--" })
         InfoRow("子网掩码", dhcp.mask.ifBlank { "--" })
         InfoRow("地址池", "${dhcp.start.ifBlank { "--" }} - ${dhcp.end.ifBlank { "--" }}")
-        InfoRow("租约时间", "${(dhcp.leaseTime.toLongOrNull() ?: 0) / 3600} 小时")
+        InfoRow("租约时间", dhcp.leaseTime.toLongOrNull()?.let { "${it / 3600} 小时" } ?: "--")
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
         Row(
@@ -811,7 +798,7 @@ private fun DhcpCard(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (dhcp.fixedIpList.isEmpty()) {
                     Text(
-                        text = "暂无静态 IP 绑定",
+                text = if (dhcp.ip.isBlank()) "--" else "暂无静态 IP 绑定",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -867,7 +854,7 @@ private fun MacBlacklistCard(
                 Crossfade(
                     targetState = when {
                         isSyncing -> "正在同步…"
-                        !isReady -> "配置读取失败，请刷新"
+                        !isReady -> "--"
                         macFilters.mode == "1" -> "当前为白名单模式"
                         !macFilters.isBlacklistMode() -> "未知过滤模式"
                         macFilters.isEnabled() -> "已启用"
@@ -900,11 +887,9 @@ private fun MacBlacklistCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp)
             )
-        } else if (!isReady) {
-            Text("当前保留上次读取的配置，刷新成功后可继续操作。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else if (!macFilters.isBlacklistMode()) {
+        } else if (isReady && !macFilters.isBlacklistMode()) {
             Text("设备当前使用白名单，请在路由器管理页调整过滤模式。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else if (!macFilters.isEnabled()) {
+        } else if (isReady && !macFilters.isEnabled()) {
             Text(
                 text = "当前未生效，开启后才会按黑名单拦截。",
                 style = MaterialTheme.typography.bodySmall,
@@ -922,7 +907,7 @@ private fun MacBlacklistCard(
 
         if (macFilters.blacklistEntries().isEmpty()) {
             Text(
-                text = if (isSyncing) "列表同步中…" else "暂无黑名单 MAC",
+                text = if (isSyncing) "列表同步中…" else if (isReady) "暂无黑名单 MAC" else "--",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 6.dp)
@@ -970,16 +955,17 @@ private fun MacBlacklistCard(
 
 @Composable
 private fun ActionsCard(
+    enabled: Boolean,
     onChangePassword: () -> Unit,
     onRestart: () -> Unit,
     onLogout: () -> Unit
 ) {
     ManagementCard(title = "操作") {
-        OutlinedButton(contentPadding = ButtonDefaults.ContentPadding, shapes = ButtonDefaults.shapes(), onClick = onChangePassword, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(enabled = enabled, contentPadding = ButtonDefaults.ContentPadding, shapes = ButtonDefaults.shapes(), onClick = onChangePassword, modifier = Modifier.fillMaxWidth()) {
             Text("修改管理密码")
         }
 
-        Button(contentPadding = ButtonDefaults.ContentPadding, shapes = ButtonDefaults.shapes(), onClick = onRestart, modifier = Modifier.fillMaxWidth()) {
+        Button(enabled = enabled, contentPadding = ButtonDefaults.ContentPadding, shapes = ButtonDefaults.shapes(), onClick = onRestart, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Default.RestartAlt, contentDescription = null)
             Text("  重启设备")
         }
@@ -992,7 +978,7 @@ private fun ActionsCard(
 }
 
 @Composable
-private fun DangerZoneCard(onRestoreFactory: () -> Unit) {
+private fun DangerZoneCard(enabled: Boolean, onRestoreFactory: () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -1018,6 +1004,7 @@ private fun DangerZoneCard(onRestoreFactory: () -> Unit) {
                 contentPadding = ButtonDefaults.ContentPadding,
                 shapes = ButtonDefaults.shapes(),
                 onClick = onRestoreFactory,
+                enabled = enabled,
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.error,

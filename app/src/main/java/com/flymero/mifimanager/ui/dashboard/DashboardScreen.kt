@@ -197,7 +197,7 @@ fun DashboardScreen(
     }
 
     val signalQuality = status.signalQuality.toIntOrNull() ?: 0
-    val signalText = signalLabel(signalQuality)
+    val signalText = if (status.signalQuality.isBlank()) "--" else signalLabel(signalQuality)
     val signalColor = when (signalQuality) {
         5 -> SignalExcellent
         4 -> SignalGood
@@ -222,7 +222,7 @@ fun DashboardScreen(
     }
     val connectionColor = when (connectionStatus) {
         DashboardConnectionStatus.Connected -> Success
-        DashboardConnectionStatus.Disconnected -> ErrorLight
+        DashboardConnectionStatus.Disconnected, DashboardConnectionStatus.Unreachable, DashboardConnectionStatus.Unstable -> ErrorLight
         else -> Warning
     }
     val animatedConnectionColor by animateColorAsState(
@@ -232,7 +232,7 @@ fun DashboardScreen(
     )
     val animatedBattery by animateIntAsState(batteryPercent, tween(500), label = "battery")
     val animatedSignal by animateIntAsState(signalQuality, tween(400), label = "signal")
-    val carrierName = formatCarrierName(homepage.networkName).ifEmpty { "未知" }
+    val carrierName = formatCarrierName(homepage.networkName).ifEmpty { "--" }
     val carrierLogo = carrierLogoRes(homepage.networkName)
     val dashboardCardContent: @Composable (DashboardCardType) -> Unit = { card ->
         DashboardCardContent(
@@ -318,11 +318,6 @@ fun DashboardScreen(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (!isEditingCards) {
-                            IconButton(shapes = IconButtonDefaults.shapes(), onClick = { showSignalDetails = true }) {
-                                Icon(Icons.Default.SignalCellularAlt, contentDescription = "信号详情")
-                            }
-                        }
                         if (isEditingCards) {
                             IconButton(shapes = IconButtonDefaults.shapes(), onClick = { showAddCards = true }) {
                                 Icon(Icons.Default.Add, contentDescription = "添加首页卡片")
@@ -1004,8 +999,8 @@ private fun DeviceStatusDashboardCard(
                     onClick = if (editMode) null else onOpenSignal,
                     pressFeedbackEnabled = !editMode,
                     primary = signalText,
-                    secondary = "${status.rssi} dBm",
-                    footnote = "$animatedSignal 格",
+                    secondary = status.rssi.takeIf { it.isNotBlank() }?.let { "$it dBm" } ?: "--",
+                    footnote = if (status.signalQuality.isBlank()) "--" else "$animatedSignal 格",
                     icon = Icons.Default.SignalCellularAlt,
                     accentColor = signalColor,
                     modifier = Modifier.weight(1f)
@@ -1013,8 +1008,8 @@ private fun DeviceStatusDashboardCard(
                 DashboardMetricCard(
                     title = "电量",
                     pressFeedbackEnabled = !editMode,
-                    primary = "$animatedBattery%",
-                    secondary = if (status.batteryCharging == "1") "充电中" else if (batteryPercent <= 20) "低电量" else "状态正常",
+                    primary = if (status.batteryPercent.isBlank()) "--" else "$animatedBattery%",
+                    secondary = if (status.batteryPercent.isBlank()) "--" else if (status.batteryCharging == "1") "充电中" else if (batteryPercent <= 20) "低电量" else "状态正常",
                     icon = batteryIcon,
                     accentColor = batteryColor,
                     modifier = Modifier.weight(1f)
@@ -1040,7 +1035,7 @@ private fun DeviceStatusDashboardCard(
                 DashboardMetricCard(
                     title = "在线设备",
                     pressFeedbackEnabled = !editMode,
-                    primary = "${status.wifiClientsNum} 台",
+                    primary = status.wifiClientsNum.takeIf { it.isNotBlank() }?.let { "$it 台" } ?: "--",
                     icon = Icons.Default.Devices,
                     modifier = Modifier.weight(1f)
                 )
@@ -1079,7 +1074,7 @@ private fun NetworkSpeedDashboardCard(
             title = "网络速度",
             trailing = {
                 Text(
-                    text = "总 ${formatSpeedValue(currentTotalSpeed)}",
+                    text = if (status.rxSpeed.isBlank() || status.txSpeed.isBlank()) "--" else "总 ${formatSpeedValue(currentTotalSpeed)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1113,16 +1108,18 @@ private fun SpeedLineChart(
     samples: List<SpeedSample>,
     modifier: Modifier = Modifier
 ) {
+    if (samples.isEmpty()) {
+        Box(modifier, contentAlignment = Alignment.Center) {
+            Text("--", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
     val downloadColor = SpeedDownload
     val uploadColor = SpeedUpload
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
     val baselineColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
     val displaySamples = remember(samples) {
         when {
-            samples.isEmpty() -> listOf(
-                SpeedSample(0L, 0L, 0L),
-                SpeedSample(1L, 0L, 0L)
-            )
             samples.size == 1 -> listOf(
                 samples.first(),
                 samples.first()
@@ -1392,9 +1389,10 @@ private fun NetworkConnectionDashboardCard(
                 Text(
                     text = when {
                         cellularConnecting -> "切换中..."
-                        !routerReachable && lastReachableAtLeastOnce -> "路由器不可达"
+                        !routerReachable -> "--"
                         homepage.connectDisconnect == "cellular" -> "已连接"
-                        else -> "已断开"
+                        homepage.connectDisconnect == "disabled" -> "已断开"
+                        else -> "--"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1403,7 +1401,7 @@ private fun NetworkConnectionDashboardCard(
             Switch(
                 checked = routerReachable && homepage.connectDisconnect == "cellular",
                 onCheckedChange = onToggleCellular,
-                enabled = !editMode && !cellularConnecting && routerReachable
+                enabled = !editMode && !cellularConnecting && routerReachable && homepage.connectDisconnect == "cellular"
             )
         }
         SectionDivider()
@@ -1413,7 +1411,7 @@ private fun NetworkConnectionDashboardCard(
         SectionDivider()
         KeyValueRow(label = "LAN IP", value = homepage.lanIp.ifEmpty { "--" })
         SectionDivider()
-        KeyValueRow(label = "运行时间", value = formatUptime(localUptimeSeconds), valueColor = MaterialTheme.colorScheme.onSurfaceVariant)
+        KeyValueRow(label = "运行时间", value = if (routerReachable && localUptimeSeconds > 0) formatUptime(localUptimeSeconds) else "--", valueColor = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -1998,8 +1996,8 @@ private fun OrderHistorySheet(
             when {
                 isLoading -> MiFiLoadingIndicator()
                 error != null -> Text(
-                    text = error,
-                    color = MaterialTheme.colorScheme.error,
+                    text = "--",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium
                 )
                 orders.isEmpty() -> Text(

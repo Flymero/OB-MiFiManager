@@ -3,11 +3,11 @@ package com.flymero.mifimanager.data.model
 import com.google.gson.annotations.SerializedName
 
 data class SimInfo(
-    @SerializedName("switch_mode") val switchMode: String = "1",
-    @SerializedName("current_sim_id") val currentSimId: String = "0",
+    @SerializedName("switch_mode") val switchMode: String = "",
+    @SerializedName("current_sim_id") val currentSimId: String = "",
     @SerializedName("current_sim_banned") val currentSimBanned: String = "0",
     @SerializedName("master_sim_id") val masterSimId: String = "0",
-    @SerializedName("sole_sim_id") val soleSimId: String = "0",
+    @SerializedName("sole_sim_id") val soleSimId: String = "",
     @SerializedName("virtual_iccid") val virtualIccid: String = "",
     @SerializedName("sim_list") val simList: List<SimCard> = emptyList()
 )

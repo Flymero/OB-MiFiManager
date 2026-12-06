@@ -3,37 +3,38 @@ package com.flymero.mifimanager.data.model
 import com.google.gson.annotations.SerializedName
 
 data class StatusInfo(
-    @SerializedName("wifi_clients_num") val wifiClientsNum: String = "0",
-    @SerializedName("run_seconds") val runSeconds: String = "0",
-    @SerializedName("battery_connect") val batteryConnect: String = "0",
-    @SerializedName("battery_charging") val batteryCharging: String = "0",
-    @SerializedName("battery_charge") val batteryCharge: String = "0",
-    @SerializedName("battery_percent") val batteryPercent: String = "0",
-    @SerializedName("tx_byte_all") val txByteAll: String = "0",
-    @SerializedName("rx_byte_all") val rxByteAll: String = "0",
-    @SerializedName("signal_quality") val signalQuality: String = "0",
-    @SerializedName("rssi") val rssi: String = "0",
-    @SerializedName("sys_mode") val sysMode: String = "0",
-    @SerializedName("roaming") val roaming: String = "0",
-    @SerializedName("new_sms_num") val newSmsNum: String = "0",
-    @SerializedName("tx_speed") val txSpeed: String = "0",
-    @SerializedName("rx_speed") val rxSpeed: String = "0",
-    @SerializedName("tx_max_speed") val txMaxSpeed: String = "0",
-    @SerializedName("rx_max_speed") val rxMaxSpeed: String = "0",
-    @SerializedName("login_status") val loginStatus: String = "0",
-    @SerializedName("pc_valid") val pcValid: String = "0",
-    @SerializedName("password_status") val passwordStatus: String = "0"
+    @SerializedName("wifi_clients_num") val wifiClientsNum: String = "",
+    @SerializedName("run_seconds") val runSeconds: String = "",
+    @SerializedName("battery_connect") val batteryConnect: String = "",
+    @SerializedName("battery_charging") val batteryCharging: String = "",
+    @SerializedName("battery_charge") val batteryCharge: String = "",
+    @SerializedName("battery_percent") val batteryPercent: String = "",
+    @SerializedName("tx_byte_all") val txByteAll: String = "",
+    @SerializedName("rx_byte_all") val rxByteAll: String = "",
+    @SerializedName("signal_quality") val signalQuality: String = "",
+    @SerializedName("rssi") val rssi: String = "",
+    @SerializedName("sys_mode") val sysMode: String = "",
+    @SerializedName("roaming") val roaming: String = "",
+    @SerializedName("new_sms_num") val newSmsNum: String = "",
+    @SerializedName("tx_speed") val txSpeed: String = "",
+    @SerializedName("rx_speed") val rxSpeed: String = "",
+    @SerializedName("tx_max_speed") val txMaxSpeed: String = "",
+    @SerializedName("rx_max_speed") val rxMaxSpeed: String = "",
+    @SerializedName("login_status") val loginStatus: String = "",
+    @SerializedName("pc_valid") val pcValid: String = "",
+    @SerializedName("password_status") val passwordStatus: String = ""
 ) {
     fun networkType(): String = when (sysMode) {
         "3" -> "GSM"
         "5", "15" -> "3G"
         "17" -> "LTE"
-        "0", "" -> "无服务"
+        "0" -> "无服务"
+        "" -> "--"
         else -> "未知 ($sysMode)"
     }
 
     fun formattedUptime(): String {
-        val totalSeconds = runSeconds.toLongOrNull() ?: 0
+        val totalSeconds = runSeconds.toLongOrNull() ?: return "--"
         val days = totalSeconds / 86400
         val hours = (totalSeconds % 86400) / 3600
         val minutes = (totalSeconds % 3600) / 60
@@ -46,7 +47,7 @@ data class StatusInfo(
     }
 
     fun formattedTraffic(bytes: String): String {
-        val b = bytes.toLongOrNull() ?: 0
+        val b = bytes.toLongOrNull() ?: return "--"
         return when {
             b >= 1073741824L -> "%.2f GB".format(b / 1073741824.0)
             b >= 1048576L -> "%.2f MB".format(b / 1048576.0)
@@ -56,7 +57,7 @@ data class StatusInfo(
     }
 
     fun formattedSpeed(bytesPerSec: String): String {
-        val b = bytesPerSec.toLongOrNull() ?: 0
+        val b = bytesPerSec.toLongOrNull() ?: return "--"
         return when {
             b >= 1048576L -> "%.1f MB/s".format(b / 1048576.0)
             b >= 1024L -> "%.1f KB/s".format(b / 1024.0)

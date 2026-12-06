@@ -55,7 +55,7 @@ class SharedPlanStore(
                             last = result
                             val response = result.getOrNull()
                             mutable.value = mutable.value.copy(
-                                info = if (response?.isSuccess == true) response.data else mutable.value.info,
+                                info = if (response?.isSuccess == true) response.data else null,
                                 error = if (response?.isSuccess == true) null else
                                     response?.msg?.ifBlank { null } ?: result.exceptionOrNull()?.message ?: "套餐查询失败"
                             )

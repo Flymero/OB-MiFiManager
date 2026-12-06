@@ -9,6 +9,7 @@ import com.flymero.mifimanager.data.model.*
 import com.google.gson.Gson
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.ConcurrentHashMap
@@ -48,6 +49,54 @@ class MiFiRepository @Inject constructor(
     val foreground = MutableStateFlow(true)
     val operations by lazy { OperationTracker(sessionScope, foreground, android.os.SystemClock::elapsedRealtime) }
     private val snapshots = ConcurrentHashMap<String, Any>()
+    private val readFailures = MutableStateFlow<Map<String, Long>>(emptyMap())
+    @Volatile private var localDataEpoch = 0L
+
+    /** Clear cached and live data on read failures, including pages currently off screen. */
+    fun observeReadFailures(scope: CoroutineScope, invalidate: (Set<String>) -> Unit) {
+        var seen = readFailures.value
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            readFailures.collect { failures ->
+                val changed = failures.keys.filterTo(mutableSetOf()) { failures[it] != seen[it] }
+                seen = failures
+                if (changed.isNotEmpty()) invalidate(changed)
+            }
+        }
+    }
+
+    private suspend fun <T> localRead(key: String, block: suspend () -> T): Result<T> {
+        val session = sessionGeneration
+        val epoch = localDataEpoch
+        val result = routerCall { block() }
+        if (session != sessionGeneration) throw CancellationException("Session changed")
+        if (epoch != localDataEpoch) return Result.failure(IllegalStateException("设备数据已失效"))
+        result.exceptionOrNull()?.let { error ->
+            val offline = error is java.net.SocketException || error is java.net.SocketTimeoutException ||
+                error is java.net.UnknownHostException
+            // Status is the local heartbeat. A single configuration error invalidates only its source.
+            val all = offline && key == "getStatusInfo"
+            val failedKey = if (all) "*" else key
+            if (!all) {
+                if (key in setOf("getWlanInfo", "getWlanSecurityInfo", "getWlanWpsInfo")) snapshots.remove("$session:wifi")
+                if (key in setOf("getHomepageInfo", "getWanInfo", "getDhcpInfo", "getApnProfileInfo",
+                        "getSimInfo", "getFirmwareInfo", "getWlanMacFiltersInfo")) snapshots.remove("$session:settings")
+            }
+            withContext(Dispatchers.Main.immediate) {
+                if (session == sessionGeneration) {
+                    if (all) invalidateLocalData()
+                    else readFailures.update { it + (failedKey to ((it[failedKey] ?: 0) + 1)) }
+                    if (offline) operations.markReconnecting()
+                }
+            }
+        }
+        return result
+    }
+
+    fun invalidateLocalData() {
+        localDataEpoch++
+        snapshots.clear()
+        readFailures.update { it + ("*" to ((it["*"] ?: 0) + 1)) }
+    }
     @Suppress("UNCHECKED_CAST") fun <T> snapshot(key: String): T? = snapshots["$sessionGeneration:$key"] as? T
     fun saveSnapshot(key: String, value: Any, token: Long = sessionGeneration) { if (token == sessionGeneration) snapshots["$token:$key"] = value }
     fun setForeground(value: Boolean) { foreground.value = value }
@@ -171,25 +220,31 @@ class MiFiRepository @Inject constructor(
         return digest.digest(input.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
-    suspend fun getHomepageInfo(): Result<HomepageInfo> = sharedRead("getHomepageInfo") { routerCall { api.getHomepageInfo() } }
-    suspend fun getStatusInfo(): Result<StatusInfo> = sharedRead("getStatusInfo") { routerCall { api.getStatusInfo() } }
-    suspend fun getEngineeringInfo(): Result<EngineeringInfo> = sharedRead("getEngineeringInfo") { routerCall { api.getEngineeringInfo() } }
-    suspend fun getWlanInfo(): Result<WlanInfo> = routerCall { api.getWlanInfo() }
-    suspend fun getWlanSecurityInfo(): Result<WlanSecurityInfo> = routerCall { api.getWlanSecurityInfo() }
-    suspend fun getWanInfo(): Result<WanInfo> = routerCall { api.getWanInfo() }
-    suspend fun getWanPdpContextInfo(): Result<WanPdpContextInfo> = sharedRead("getWanPdpContextInfo") { routerCall { api.getWanPdpContextInfo() } }
-    suspend fun getApnProfileInfo(): Result<ApnProfileInfo> = routerCall { api.getApnProfileInfo() }
-    suspend fun getDeviceManagementInfo(): Result<DeviceManagementInfo> = routerCall { api.getDeviceManagementInfo() }
-    suspend fun getDhcpInfo(): Result<DhcpInfo> = routerCall { api.getDhcpInfo() }
-    suspend fun getLoginInfo(): Result<LoginInfo> = routerCall { api.getLoginInfo() }
-    suspend fun getFirmwareInfo(): Result<FirmwareInfo> = routerCall { api.getFirmwareInfo() }
-    suspend fun getCustomFwInfo(): Result<CustomFwInfo> = routerCall { api.getCustomFwInfo() }
-    suspend fun getWlanMacFiltersInfo(): Result<WlanMacFiltersInfo> = routerCall { api.getWlanMacFiltersInfo() }
-    suspend fun getWlanWpsInfo(): Result<WpsInfo> = routerCall { api.getWlanWpsInfo() }
-    suspend fun getAccountManagementInfo(): Result<AccountManagementInfo> = routerCall { api.getAccountManagementInfo() }
-    suspend fun getStatisticsInfo(): Result<StatisticsInfo> = sharedRead("getStatisticsInfo") { routerCall { api.getStatisticsInfo() } }
-    suspend fun getSimInfo(): Result<SimInfo> = routerCall { api.getSimInfo() }
-    suspend fun getSmsAuthTerminalList(): Result<SmsAuthTerminalList> = routerCall { api.getSmsAuthTerminalList() }
+    suspend fun getHomepageInfo(fresh: Boolean = false): Result<HomepageInfo> {
+        if (fresh) {
+            val pending = readMutex.withLock { reads.remove("$sessionGeneration:getHomepageInfo") }
+            pending?.join()
+        }
+        return sharedRead("getHomepageInfo") { localRead("getHomepageInfo") { api.getHomepageInfo() } }
+    }
+    suspend fun getStatusInfo(): Result<StatusInfo> = sharedRead("getStatusInfo") { localRead("getStatusInfo") { api.getStatusInfo() } }
+    suspend fun getEngineeringInfo(): Result<EngineeringInfo> = sharedRead("getEngineeringInfo") { localRead("getEngineeringInfo") { api.getEngineeringInfo() } }
+    suspend fun getWlanInfo(): Result<WlanInfo> = localRead("getWlanInfo") { api.getWlanInfo() }
+    suspend fun getWlanSecurityInfo(): Result<WlanSecurityInfo> = localRead("getWlanSecurityInfo") { api.getWlanSecurityInfo() }
+    suspend fun getWanInfo(): Result<WanInfo> = localRead("getWanInfo") { api.getWanInfo() }
+    suspend fun getWanPdpContextInfo(): Result<WanPdpContextInfo> = sharedRead("getWanPdpContextInfo") { localRead("getWanPdpContextInfo") { api.getWanPdpContextInfo() } }
+    suspend fun getApnProfileInfo(): Result<ApnProfileInfo> = localRead("getApnProfileInfo") { api.getApnProfileInfo() }
+    suspend fun getDeviceManagementInfo(): Result<DeviceManagementInfo> = localRead("getDeviceManagementInfo") { api.getDeviceManagementInfo() }
+    suspend fun getDhcpInfo(): Result<DhcpInfo> = localRead("getDhcpInfo") { api.getDhcpInfo() }
+    suspend fun getLoginInfo(): Result<LoginInfo> = localRead("getLoginInfo") { api.getLoginInfo() }
+    suspend fun getFirmwareInfo(): Result<FirmwareInfo> = localRead("getFirmwareInfo") { api.getFirmwareInfo() }
+    suspend fun getCustomFwInfo(): Result<CustomFwInfo> = localRead("getCustomFwInfo") { api.getCustomFwInfo() }
+    suspend fun getWlanMacFiltersInfo(): Result<WlanMacFiltersInfo> = localRead("getWlanMacFiltersInfo") { api.getWlanMacFiltersInfo() }
+    suspend fun getWlanWpsInfo(): Result<WpsInfo> = localRead("getWlanWpsInfo") { api.getWlanWpsInfo() }
+    suspend fun getAccountManagementInfo(): Result<AccountManagementInfo> = localRead("getAccountManagementInfo") { api.getAccountManagementInfo() }
+    suspend fun getStatisticsInfo(): Result<StatisticsInfo> = sharedRead("getStatisticsInfo") { localRead("getStatisticsInfo") { api.getStatisticsInfo() } }
+    suspend fun getSimInfo(): Result<SimInfo> = localRead("getSimInfo") { api.getSimInfo() }
+    suspend fun getSmsAuthTerminalList(): Result<SmsAuthTerminalList> = localRead("getSmsAuthTerminalList") { api.getSmsAuthTerminalList() }
     suspend fun logout(): Result<Unit> = routerCall {
         clearSessionState()
         try {

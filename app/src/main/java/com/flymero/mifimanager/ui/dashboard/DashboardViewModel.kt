@@ -37,6 +37,7 @@ data class DashboardState(
     val routerReachable: Boolean = true,
     val lastReachableAtLeastOnce: Boolean = false,
     val homepageReady: Boolean = false,
+    val homepageLoading: Boolean = true,
     val orderList: List<OrderItem> = emptyList(),
     val isOrderLoading: Boolean = false,
     val orderError: String? = null,
@@ -47,17 +48,16 @@ data class DashboardState(
     val connectionStatus: DashboardConnectionStatus
         get() = when {
             !routerReachable -> DashboardConnectionStatus.Unreachable
-            isLoading || !lastReachableAtLeastOnce -> DashboardConnectionStatus.Waiting
+            isLoading || homepageLoading -> DashboardConnectionStatus.Waiting
             cellularConnecting -> DashboardConnectionStatus.Switching
-            !homepageReady -> if (homepageInfo.connectDisconnect.isBlank()) {
-                DashboardConnectionStatus.Waiting
-            } else {
-                DashboardConnectionStatus.Unstable
-            }
+            !homepageReady -> DashboardConnectionStatus.Unstable
             homepageInfo.connectDisconnect == "cellular" -> DashboardConnectionStatus.Connected
             homepageInfo.connectDisconnect == "disabled" -> DashboardConnectionStatus.Disconnected
-            else -> DashboardConnectionStatus.Waiting
+            else -> DashboardConnectionStatus.Unstable
         }
+
+    val canDisableCellular get() = routerReachable && homepageReady &&
+        homepageInfo.connectDisconnect == "cellular" && !cellularConnecting
 }
 
 enum class DashboardConnectionStatus {
@@ -71,11 +71,6 @@ data class SpeedSample(
 ) {
     val totalBytesPerSec: Long get() = rxBytesPerSec + txBytesPerSec
 }
-
-private data class PlanRefreshResult(
-    val success: Boolean,
-    val message: String? = null
-)
 
 private const val MAX_SPEED_SAMPLES = 30
 
@@ -102,11 +97,26 @@ class DashboardViewModel @Inject constructor(
     private var active = false
     private val polling = mutableListOf<Job>()
     private var manual: Job? = null
+    private var planRequest: Job? = null
     private var ordersRevision = -1L
     private var ordersLoaded = false
     private var orderRequest: Job? = null
 
     init {
+        repository.observeReadFailures(viewModelScope) { failed ->
+            val all = "*" in failed
+            var current = _state.value
+            if (all || "getStatusInfo" in failed) {
+                lastApiUptime = 0
+                current = current.copy(statusInfo = StatusInfo(), speedSamples = emptyList(),
+                    localUptimeSeconds = 0, routerReachable = false, isLoading = false)
+            }
+            if (all || "getHomepageInfo" in failed) current = current.copy(
+                homepageInfo = HomepageInfo(), homepageReady = false, homepageLoading = false)
+            if (all || "getStatisticsInfo" in failed) current = current.copy(statisticsInfo = StatisticsInfo())
+            if (all || "getEngineeringInfo" in failed) current = current.copy(engineeringInfo = EngineeringInfo(), bandSummary = "--")
+            _state.value = current
+        }
         loadDashboardCards()
         viewModelScope.launch {
             repository.planState.collect { plan ->
@@ -120,7 +130,7 @@ class DashboardViewModel @Inject constructor(
                     showPlanHint = plan.info != null && !dataStore.hasSeenPlanUsageHint())
             }
         }
-        viewModelScope.launch { repository.ensurePlanInfo() }
+        planRequest = viewModelScope.launch { repository.ensurePlanInfo() }
     }
 
     fun setActive(value: Boolean) {
@@ -152,31 +162,27 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun refresh() {
-        if (manual?.isActive == true || _state.value.cellularConnecting) return
-        stopPolling()
+        if (_state.value.cellularConnecting) return
         _state.value = _state.value.copy(isRefreshing = true)
-        manual = viewModelScope.launch {
-            try {
-                coroutineScope {
-                    val local = async {
-                        listOf(async { refreshStatus() }, async { refreshHomepage() },
-                            async { refreshStatistics() }, async { refreshEngineering() }).awaitAll().all { it }
+        if (manual?.isActive != true) {
+            stopPolling()
+            manual = viewModelScope.launch {
+                try {
+                    coroutineScope {
+                        launch { refreshStatus() }
+                        launch { refreshHomepage() }
+                        launch { refreshStatistics() }
+                        launch { refreshEngineering() }
+                        launch { repository.getWanPdpContextInfo() }
                     }
-                    val plan = async { refreshPlan() }
-                    val localError = !local.await()
-                    val result = plan.await()
-                    globalMessageBus.post(when {
-                        localError && !result.success -> "设备与套餐读取失败，保留上次数据"
-                        localError -> "套餐已更新，部分设备数据读取失败"
-                        !result.success -> "设备已更新，${result.message ?: "套餐读取失败"}"
-                        else -> "首页数据已刷新"
-                    })
+                } finally {
+                    if (active) startPolling(immediate = false)
                 }
-            } finally {
-                _state.value = _state.value.copy(isRefreshing = false)
-                if (active) startPolling(immediate = false)
             }
         }
+        if (planRequest?.isActive != true) planRequest = viewModelScope.launch { repository.getPlanInfo() }
+        // The gesture acknowledges dispatch. Local and external requests finish independently.
+        viewModelScope.launch { yield(); _state.value = _state.value.copy(isRefreshing = false) }
     }
 
     private fun loadDashboardCards() {
@@ -232,10 +238,10 @@ class DashboardViewModel @Inject constructor(
 
     private suspend fun refreshStatus(): Boolean {
         val statusResult = repository.getStatusInfo()
-        val status = statusResult.getOrDefault(_state.value.statusInfo)
+        val status = statusResult.getOrDefault(StatusInfo())
 
         val apiUptime = status.runSeconds.toLongOrNull() ?: 0
-        if (statusResult.isSuccess && apiUptime != lastApiUptime) {
+        if (!statusResult.isSuccess || apiUptime != lastApiUptime) {
             lastApiUptime = apiUptime
             _state.value = _state.value.copy(localUptimeSeconds = apiUptime)
         }
@@ -246,7 +252,7 @@ class DashboardViewModel @Inject constructor(
         val speedSamples = if (statusResult.isSuccess) {
             (current.speedSamples + status.toSpeedSample()).takeLast(MAX_SPEED_SAMPLES)
         } else {
-            current.speedSamples
+            emptyList()
         }
         if (
             current.statusInfo != status ||
@@ -276,46 +282,34 @@ class DashboardViewModel @Inject constructor(
     private fun updateHomepage(result: Result<HomepageInfo>) {
         val current = _state.value
         _state.value = current.copy(
-            homepageInfo = result.getOrDefault(current.homepageInfo),
-            homepageReady = result.isSuccess
+            homepageInfo = result.getOrDefault(HomepageInfo()),
+            homepageReady = result.isSuccess,
+            homepageLoading = false
         )
     }
 
     private suspend fun refreshStatistics(): Boolean {
         val result = repository.getStatisticsInfo()
-        val stats = result.getOrDefault(_state.value.statisticsInfo)
+        val stats = result.getOrDefault(StatisticsInfo())
         if (stats != _state.value.statisticsInfo) {
             _state.value = _state.value.copy(statisticsInfo = stats)
         }
         return result.isSuccess
     }
 
-    private suspend fun refreshPlan(): PlanRefreshResult {
-        val result = repository.getPlanInfo()
-        val response = result.getOrNull()
-        return if (result.isSuccess && response?.isSuccess == true) {
-            PlanRefreshResult(success = true)
-        } else {
-            PlanRefreshResult(
-                success = false,
-                message = response?.msg?.ifBlank { null } ?: result.exceptionOrNull()?.message ?: "套餐信息刷新失败"
-            )
-        }
-    }
-
     private suspend fun refreshEngineering(): Boolean {
         val result = repository.getEngineeringInfo()
-        val engineering = result.getOrDefault(_state.value.engineeringInfo)
+        val engineering = result.getOrDefault(EngineeringInfo())
         val lte = engineering.lte
-        val bandSummary = if (lte != null) {
+        val bandSummary = if (lte != null && lte.band.isNotBlank()) {
             "Band ${lte.band} · ${lte.bandwidthMhz()}"
         } else {
             "--"
         }
-        return result.isSuccess
         if (engineering != _state.value.engineeringInfo || bandSummary != _state.value.bandSummary) {
             _state.value = _state.value.copy(engineeringInfo = engineering, bandSummary = bandSummary)
         }
+        return result.isSuccess
     }
 
     fun markPlanHintSeen() {
@@ -326,26 +320,23 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun toggleCellular(connect: Boolean) {
-        if (_state.value.cellularConnecting || _state.value.isRefreshing || repository.operations.busy) return
+        if (connect || !_state.value.canDisableCellular || _state.value.isRefreshing || repository.operations.busy) return
         val token = repository.claimMutation() ?: return
         _state.value = _state.value.copy(cellularConnecting = true)
         var failure: String? = null
         repository.operations.start("蜂窝网络切换", 90_000, submit = {
-            val result = repository.toggleCellular(connect)
+            val result = repository.toggleCellular(false)
             val accepted = result.getOrNull()?.isSuccess == true || isUncertainWriteFailure(result.exceptionOrNull())
             if (!accepted) failure = operationFailureMessage(result.exceptionOrNull(), "蜂窝网络切换")
             accepted && !repository.sessionExpired.value
         }, verify = {
             val homepage = repository.getHomepageInfo()
             updateHomepage(homepage)
-            homepage.getOrNull()?.connectDisconnect == (if (connect) "cellular" else "disabled") &&
-                (!connect || repository.getWanPdpContextInfo().getOrNull()?.activeContext() != null)
+            homepage.getOrNull()?.connectDisconnect == "disabled"
         }, onResult = { confirmed, message ->
             repository.releaseMutation(token)
             _state.value = _state.value.copy(cellularConnecting = false)
-            globalMessageBus.post(if (confirmed) {
-                if (connect) "蜂窝网络已连接" else "蜂窝网络已断开"
-            } else failure ?: message)
+            if (!confirmed) globalMessageBus.post(failure ?: message)
         })
     }
 
@@ -371,6 +362,7 @@ class DashboardViewModel @Inject constructor(
             } else {
                 _state.value = _state.value.copy(
                     isOrderLoading = false,
+                    orderList = emptyList(),
                     orderError = result.getOrNull()?.msg?.ifBlank { null }
                         ?: result.exceptionOrNull()?.message
                         ?: "获取订单失败"

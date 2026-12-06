@@ -39,6 +39,17 @@ class DevicesViewModel @Inject constructor(
     private var request: Job? = null
     private var reading = false
 
+    init {
+        repository.observeReadFailures(viewModelScope) { failed ->
+            var current = _state.value
+            if ("*" in failed || "getDeviceManagementInfo" in failed) current = current.copy(
+                deviceInfo = DeviceManagementInfo(), devicesReady = false, isLoading = false)
+            if ("*" in failed || "getWlanMacFiltersInfo" in failed) current = current.copy(
+                macFiltersInfo = WlanMacFiltersInfo(), macFiltersReady = false)
+            _state.value = current
+        }
+    }
+
     fun setActive(value: Boolean) {
         if (active == value) return
         active = value
@@ -92,14 +103,15 @@ class DevicesViewModel @Inject constructor(
         val filtersRequest = async { repository.getWlanMacFiltersInfo() }
         val devices = deviceRequest.await()
         val filters = filtersRequest.await()
+        if (devices.isFailure && filters.isFailure) repository.invalidateLocalData()
         _state.value = _state.value.copy(
-            deviceInfo = devices.getOrDefault(_state.value.deviceInfo),
-            macFiltersInfo = filters.getOrDefault(_state.value.macFiltersInfo),
+            deviceInfo = devices.getOrDefault(DeviceManagementInfo()),
+            macFiltersInfo = filters.getOrDefault(WlanMacFiltersInfo()),
             devicesReady = devices.isSuccess,
             macFiltersReady = filters.isSuccess,
             isLoading = false,
             error = if (devices.isFailure || filters.isFailure)
-                "设备或过滤信息读取失败，当前显示上次结果，请下拉后操作" else null
+                "设备或过滤信息读取失败" else null
         )
         devices.isSuccess && filters.isSuccess
     }

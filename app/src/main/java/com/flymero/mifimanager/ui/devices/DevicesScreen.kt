@@ -104,10 +104,10 @@ fun DevicesScreen(
         .filter { history -> allClients.none { it.mac.equals(history.mac, ignoreCase = true) } }
 
     val tabTitles = listOf(
-        "全部 ${allClients.size}",
-        "在线设备 ${onlineDevices.size}",
-        "已屏蔽 ${blockedDevices.size}",
-        "离线设备 ${offlineDevices.size}"
+        "全部 ${if (state.devicesReady) allClients.size else "--"}",
+        "在线设备 ${if (state.devicesReady) onlineDevices.size else "--"}",
+        "已屏蔽 ${if (state.devicesReady) blockedDevices.size else "--"}",
+        "离线设备 ${if (state.devicesReady) offlineDevices.size else "--"}"
     )
 
     ExpressiveRefreshBox(refreshing = state.isRefreshing, onRefresh = { viewModel.refresh() }, enabled = !state.isActing) {
@@ -118,7 +118,6 @@ fun DevicesScreen(
                 .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -249,7 +248,7 @@ fun DevicesScreen(
     }
     }
 
-    selectedDevice?.let { device ->
+    selectedDevice?.let { selected -> allClients.firstOrNull { it.mac == selected.mac } }?.let { device ->
         ModalBottomSheet(onDismissRequest = { selectedDevice = null }) {
             DeviceTrafficDetailSheet(device = device, context = context)
         }

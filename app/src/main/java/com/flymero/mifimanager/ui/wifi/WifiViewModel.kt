@@ -48,6 +48,15 @@ class WifiViewModel @Inject constructor(private val repository: MiFiRepository) 
     private var wpsDeadline = repository.snapshot<Long>("wps-deadline") ?: 0L
     private val dataGeneration = repository.generation
     init {
+        repository.observeReadFailures(viewModelScope) { failed ->
+            val all = "*" in failed
+            var current = _state.value
+            if (all || "getWlanInfo" in failed) current = current.copy(wlanInfo = WlanInfo(), wlanReady = false)
+            if (all || "getWlanSecurityInfo" in failed) current = current.copy(securityInfo = WlanSecurityInfo(), securityReady = false)
+            if (all || "getWlanWpsInfo" in failed) current = current.copy(wpsInfo = WpsInfo(), wpsReady = false)
+            if (all) current = current.copy(isLoading = false)
+            _state.value = current
+        }
         viewModelScope.launch { state.collect { repository.saveSnapshot("wifi", it.copy(saveResult = null), dataGeneration) } }
         viewModelScope.launch {
             repository.operations.state.first { it.phase != OperationPhase.Pending }
@@ -77,15 +86,16 @@ class WifiViewModel @Inject constructor(private val repository: MiFiRepository) 
         val wlan = wlanRequest.await()
         val security = securityRequest.await()
         val wps = wpsRequest.await()
+        if (wlan.isFailure && security.isFailure && wps.isFailure) repository.invalidateLocalData()
         val failed = buildList {
             if (wlan.isFailure) add("WiFi 配置")
             if (security.isFailure) add("安全配置")
             if (wps.isFailure) add("WPS 状态")
         }
         _state.value = _state.value.copy(
-            wlanInfo = wlan.getOrDefault(_state.value.wlanInfo),
-            securityInfo = security.getOrDefault(_state.value.securityInfo),
-            wpsInfo = wps.getOrDefault(_state.value.wpsInfo),
+            wlanInfo = wlan.getOrDefault(WlanInfo()),
+            securityInfo = security.getOrDefault(WlanSecurityInfo()),
+            wpsInfo = wps.getOrDefault(WpsInfo()),
             wlanReady = wlan.isSuccess, securityReady = security.isSuccess, wpsReady = wps.isSuccess,
             isLoading = false,
             error = failed.takeIf { it.isNotEmpty() }?.joinToString("、")?.plus("读取失败，请刷新后操作")
@@ -200,7 +210,7 @@ class WifiViewModel @Inject constructor(private val repository: MiFiRepository) 
                 if (android.os.SystemClock.elapsedRealtime() >= wpsDeadline) return@withTimeoutOrNull false
                 val result = repository.getWlanWpsInfo()
                 if (result.isFailure) {
-                    _state.value = _state.value.copy(wpsReady = false, error = "WPS 状态读取失败，请刷新确认配对结果")
+                    _state.value = _state.value.copy(wpsInfo = WpsInfo(), wpsReady = false, error = "WPS 状态读取失败")
                     return@withTimeoutOrNull true
                 }
                 val status = result.getOrThrow()
@@ -208,7 +218,7 @@ class WifiViewModel @Inject constructor(private val repository: MiFiRepository) 
                 if (!status.isMatching()) { message("WPS：${status.statusText()}"); return@withTimeoutOrNull true }
               }
             }
-            if (completed != true) _state.value = _state.value.copy(wpsReady = false, error = "WPS 等待超时，请刷新确认或取消配对")
+            if (completed != true) _state.value = _state.value.copy(wpsInfo = WpsInfo(), wpsReady = false, error = "WPS 等待超时")
         }
     }
 

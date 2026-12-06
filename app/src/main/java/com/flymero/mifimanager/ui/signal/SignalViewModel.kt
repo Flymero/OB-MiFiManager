@@ -6,7 +6,6 @@ import com.flymero.mifimanager.data.model.*
 import com.flymero.mifimanager.data.repository.MiFiRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -22,7 +21,6 @@ data class SignalState(
     val pdpContext: PdpContext? = null,
     val networkName: String = "",
     val isLoading: Boolean = true,
-    val isRefreshing: Boolean = false,
     val error: String? = null,
     val connectionFresh: Boolean = false,
     val localCurrentConnSeconds: Long = 0,
@@ -38,14 +36,26 @@ class SignalViewModel @Inject constructor(private val repository: MiFiRepository
     private var active = false
     private var polling: Job? = null
     private var counter: Job? = null
-    private var manual: Job? = null
+
+    init {
+        repository.observeReadFailures(viewModelScope) { failed ->
+            val all = "*" in failed
+            var current = _state.value
+            if (all || "getEngineeringInfo" in failed) current = current.copy(engineeringInfo = EngineeringInfo())
+            if (all || "getStatusInfo" in failed) current = current.copy(statusInfo = StatusInfo(), connectionFresh = false)
+            if (all || "getWanPdpContextInfo" in failed) current = current.copy(pdpContext = null,
+                networkName = "", connectionFresh = false, localCurrentConnSeconds = 0, localTotalConnSeconds = 0)
+            if (all) current = current.copy(isLoading = false)
+            _state.value = current
+        }
+    }
 
     fun setActive(value: Boolean) {
         if (active == value) return
         active = value
         polling?.cancel(); counter?.cancel()
         if (value) {
-            if (manual?.isActive != true) startPolling()
+            startPolling()
             counter = viewModelScope.launch {
                 while (isActive) {
                     delay(1_000)
@@ -55,30 +65,17 @@ class SignalViewModel @Inject constructor(private val repository: MiFiRepository
                         _state.value = current.copy(localCurrentConnSeconds = current.localCurrentConnSeconds + 1,
                             localTotalConnSeconds = current.localTotalConnSeconds + 1)
                     } else if (current.connectionFresh && !fresh) {
-                        _state.value = current.copy(connectionFresh = false, error = "数据更新超时，当前显示上次读取结果")
+                        _state.value = current.copy(connectionFresh = false, pdpContext = null,
+                            networkName = "", localCurrentConnSeconds = 0, localTotalConnSeconds = 0)
                     }
                 }
             }
         }
     }
 
-    private fun startPolling(immediate: Boolean = true) {
+    private fun startPolling() {
         polling = viewModelScope.launch {
-            if (!immediate) delay(15_000)
             while (isActive) { read(); delay(15_000) }
-        }
-    }
-
-    fun refresh() {
-        if (manual?.isActive == true) return
-        polling?.cancel()
-        _state.value = _state.value.copy(isRefreshing = true)
-        manual = viewModelScope.launch {
-            try { read() }
-            finally {
-                _state.value = _state.value.copy(isRefreshing = false)
-                if (active) startPolling(immediate = false)
-            }
         }
     }
 
@@ -90,20 +87,20 @@ class SignalViewModel @Inject constructor(private val repository: MiFiRepository
         val statusResult = status.await()
         val pdpResult = connection.await()
         val old = _state.value
-        val pdp = if (pdpResult.isSuccess) pdpResult.getOrNull()?.activeContext() else old.pdpContext
+        val pdp = pdpResult.getOrNull()?.activeContext()
         val fresh = pdpResult.isSuccess && statusResult.isSuccess
         if (fresh) lastConnectionReadNanos = System.nanoTime()
         _state.value = old.copy(
-            engineeringInfo = eng.getOrDefault(old.engineeringInfo),
-            statusInfo = statusResult.getOrDefault(old.statusInfo),
+            engineeringInfo = eng.getOrDefault(EngineeringInfo()),
+            statusInfo = statusResult.getOrDefault(StatusInfo()),
             pdpContext = pdp,
-            networkName = pdpResult.getOrNull()?.networkName ?: old.networkName,
+            networkName = pdpResult.getOrNull()?.networkName.orEmpty(),
             isLoading = false,
             error = if (eng.isFailure || statusResult.isFailure || pdpResult.isFailure)
-                "部分数据读取失败，当前显示上次读取结果" else null,
+                "部分数据读取失败" else null,
             connectionFresh = fresh,
-            localCurrentConnSeconds = if (pdpResult.isSuccess) pdp?.currentConnSeconds?.toLongOrNull() ?: 0 else old.localCurrentConnSeconds,
-            localTotalConnSeconds = if (pdpResult.isSuccess) pdp?.totalConnSeconds?.toLongOrNull() ?: 0 else old.localTotalConnSeconds
+            localCurrentConnSeconds = pdp?.currentConnSeconds?.toLongOrNull() ?: 0,
+            localTotalConnSeconds = pdp?.totalConnSeconds?.toLongOrNull() ?: 0
         )
     }
 }

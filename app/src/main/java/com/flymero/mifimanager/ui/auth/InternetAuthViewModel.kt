@@ -15,6 +15,7 @@ data class InternetAuthState(
     val terminals: List<SmsAuthTerminal> = emptyList(),
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
+    val ready: Boolean = false,
     val error: String? = null,
     val actionResult: String? = null,
     val smsSent: Boolean = false,
@@ -30,10 +31,16 @@ class InternetAuthViewModel @Inject constructor(
     private val _state = MutableStateFlow(InternetAuthState())
     val state: StateFlow<InternetAuthState> = _state
 
-    init { refresh() }
+    init {
+        repository.observeReadFailures(viewModelScope) { failed ->
+            if ("*" in failed || "getSmsAuthTerminalList" in failed) _state.value = _state.value.copy(
+                terminals = emptyList(), ready = false, isLoading = false)
+        }
+        refresh()
+    }
 
     fun refresh() {
-        if (_state.value.isRefreshing || _state.value.smsSent) return
+        if (_state.value.isRefreshing || (_state.value.smsSent && _state.value.ready)) return
         _state.value = _state.value.copy(isRefreshing = true)
         viewModelScope.launch {
           try {
@@ -42,11 +49,13 @@ class InternetAuthViewModel @Inject constructor(
                 _state.value = _state.value.copy(
                     terminals = result.getOrNull()?.terminalList ?: emptyList(),
                     isLoading = false,
+                    ready = true,
                     error = null
                 )
             } else {
                 _state.value = _state.value.copy(
                     isLoading = false,
+                    terminals = emptyList(), ready = false,
                     error = "上网认证功能不可用"
                 )
             }
@@ -55,6 +64,7 @@ class InternetAuthViewModel @Inject constructor(
     }
 
     fun sendSms(phoneNum: String, mac: String) {
+        if (!_state.value.ready) return
         if (phoneNum.isBlank()) {
             _state.value = _state.value.copy(verifyingMac = mac, verifyingPhone = "", smsSent = false)
             return
@@ -77,7 +87,7 @@ class InternetAuthViewModel @Inject constructor(
     }
 
     fun verifyCode(mac: String, code: String) {
-        if (!_state.value.smsSent || _state.value.verifyingMac != mac || _state.value.verifyingPhone.isBlank()) return
+        if (!_state.value.ready || !_state.value.smsSent || _state.value.verifyingMac != mac || _state.value.verifyingPhone.isBlank()) return
         viewModelScope.launch {
             val phoneNum = _state.value.verifyingPhone
             val result = repository.verifySmsAuth(phoneNum, mac, code)

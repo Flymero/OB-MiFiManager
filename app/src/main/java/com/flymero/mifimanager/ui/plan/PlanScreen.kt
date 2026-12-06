@@ -62,7 +62,7 @@ fun PlanScreen(viewModel: PlanViewModel = hiltViewModel()) {
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(text = state.error!!, color = MaterialTheme.colorScheme.error)
+            Text(text = "--", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(modifier = Modifier.height(16.dp))
 
         }

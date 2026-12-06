@@ -1,13 +1,11 @@
 package com.flymero.mifimanager.di
 
-import android.content.Context
 import com.flymero.mifimanager.data.api.DigestAuthInterceptor
 import com.flymero.mifimanager.data.api.MiFiApi
 import com.flymero.mifimanager.data.api.RouterResponseInterceptor
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
-import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
@@ -23,18 +21,7 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun provideDigestAuthInterceptor(@ApplicationContext context: Context): DigestAuthInterceptor {
-        val interceptor = DigestAuthInterceptor()
-        val prefs = context.getSharedPreferences("mifi_prefs", Context.MODE_PRIVATE)
-        if (prefs.getBoolean("remember", false)) {
-            val username = prefs.getString("username", "") ?: ""
-            val password = prefs.getString("password", "") ?: ""
-            if (username.isNotEmpty() && password.isNotEmpty()) {
-                interceptor.updateCredentials(username, password)
-            }
-        }
-        return interceptor
-    }
+    fun provideDigestAuthInterceptor(): DigestAuthInterceptor = DigestAuthInterceptor()
 
     @Provides
     @Singleton

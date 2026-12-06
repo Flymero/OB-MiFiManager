@@ -2,6 +2,7 @@ package com.flymero.mifimanager.data.api
 
 import okhttp3.Interceptor
 import okhttp3.Response
+import java.io.IOException
 import java.security.MessageDigest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +24,8 @@ class DigestAuthInterceptor(
     private var sessionVersion: Long = 0
     private val _sessionExpired = MutableStateFlow(false)
     val sessionExpired: StateFlow<Boolean> = _sessionExpired
+    private val _authenticated = MutableStateFlow(false)
+    val authenticated: StateFlow<Boolean> = _authenticated
 
     @Synchronized
     fun updateCredentials(username: String, password: String) {
@@ -31,6 +34,7 @@ class DigestAuthInterceptor(
         this.username = RouterProtocol.encodeCredential(username)
         this.password = RouterProtocol.encodeCredential(password)
         _sessionExpired.value = false
+        _authenticated.value = true
     }
 
     @Synchronized
@@ -42,6 +46,7 @@ class DigestAuthInterceptor(
         this.nonceCount = 1
         this.sessionUsername = ""
         _sessionExpired.value = false
+        _authenticated.value = false
     }
 
     @Synchronized
@@ -49,6 +54,20 @@ class DigestAuthInterceptor(
 
     @Synchronized
     fun sessionVersion(): Long = sessionVersion
+
+    @Synchronized
+    fun completeLogin(username: String, password: String, realm: String, nonce: String,
+        qop: String, expectedVersion: Long): Boolean {
+        if (sessionVersion != expectedVersion) return false
+        updateCredentials(username, password)
+        updateNonce(realm, nonce, qop, nextNonceCount = 2)
+        return true
+    }
+
+    @Synchronized
+    fun clearCredentialsIfCurrent(expectedVersion: Long) {
+        if (sessionVersion == expectedVersion) clearCredentials()
+    }
 
     @Synchronized
     fun invalidateSession(expectedVersion: Long = sessionVersion) {
@@ -71,10 +90,13 @@ class DigestAuthInterceptor(
         if (!isRouterRequest(request.url.host)) return chain.proceed(request)
         // Login supplies its own two Digest URIs and must not reuse an old session.
         if (request.url.encodedPath.endsWith("/login.cgi")) return chain.proceed(request)
-        if (username.isEmpty()) return chain.proceed(request)
+        val (version, hasCredentials, hasNonce) = synchronized(this) {
+            Triple(sessionVersion, username.isNotEmpty(), nonce.isNotEmpty())
+        }
+        if (!hasCredentials) return chain.proceed(request)
 
-        if (nonce.isNotEmpty()) {
-            val authHeader = buildAuthHeader(request.method, digestUriFor(request.url.encodedPath))
+        if (hasNonce) {
+            val authHeader = buildAuthHeader(request.method, digestUriFor(request.url.encodedPath), version)
             val authRequest = request.newBuilder()
                 .header("Authorization", authHeader)
                 .build()
@@ -84,6 +106,7 @@ class DigestAuthInterceptor(
         }
 
         // Try without auth first
+        ensureCurrentSession(version)
         val initialResponse = chain.proceed(request)
         if (initialResponse.code != 401) return initialResponse
 
@@ -91,14 +114,19 @@ class DigestAuthInterceptor(
         if (authHeaderStr == null || !authHeaderStr.startsWith("Digest")) return initialResponse
 
         val params = parseDigestHeader(authHeaderStr)
-        updateNonce(
-            realm = params["realm"] ?: realm,
-            nonce = params["nonce"] ?: return initialResponse,
-            qop = params["qop"] ?: "auth"
-        )
+        val challengeNonce = params["nonce"] ?: return initialResponse
+        try {
+            synchronized(this) {
+                ensureCurrentSession(version)
+                updateNonce(params["realm"] ?: realm, challengeNonce, params["qop"] ?: "auth")
+            }
+        } catch (error: IOException) {
+            initialResponse.close()
+            throw error
+        }
         initialResponse.close()
 
-        val authValue = buildAuthHeader(request.method, digestUriFor(request.url.encodedPath))
+        val authValue = buildAuthHeader(request.method, digestUriFor(request.url.encodedPath), version)
         val authenticatedRequest = request.newBuilder()
             .header("Authorization", authValue)
             .build()
@@ -112,8 +140,14 @@ class DigestAuthInterceptor(
     private fun digestUriFor(path: String): String =
         if (path.endsWith("/xml_action.cgi")) XML_ACTION_DIGEST_URI else path
 
-    private fun buildAuthHeader(method: String, uri: String): String {
+    @Synchronized
+    private fun ensureCurrentSession(expectedVersion: Long) {
+        if (sessionVersion != expectedVersion) throw IOException("登录状态已变化，请重新操作")
+    }
+
+    private fun buildAuthHeader(method: String, uri: String, expectedVersion: Long): String {
         return synchronized(this) {
+            ensureCurrentSession(expectedVersion)
             val nc = nonceCount.toString(16).uppercase().padStart(8, '0')
             nonceCount += 1
             val cnonce = generateCnonce()

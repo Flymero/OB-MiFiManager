@@ -40,13 +40,15 @@ data class WifiState(
 
 @HiltViewModel
 class WifiViewModel @Inject constructor(private val repository: MiFiRepository) : ViewModel() {
-    private val _state = MutableStateFlow(repository.snapshot<WifiState>("wifi")?.copy(isRefreshing = false, isSaving = false) ?: WifiState())
+    private val _state = MutableStateFlow((repository.snapshot<WifiState>("wifi") ?: WifiState()).copy(
+        isRefreshing = false, isSaving = repository.operations.busy))
     val state: StateFlow<WifiState> = _state
     private var wpsPollJob: Job? = null
 
     private var pageActive = false
     private var wpsDeadline = repository.snapshot<Long>("wps-deadline") ?: 0L
     private val dataGeneration = repository.generation
+    private var stateDataVersion = repository.localDataVersion
     init {
         repository.observeReadFailures(viewModelScope) { failed ->
             val all = "*" in failed
@@ -54,10 +56,35 @@ class WifiViewModel @Inject constructor(private val repository: MiFiRepository) 
             if (all || "getWlanInfo" in failed) current = current.copy(wlanInfo = WlanInfo(), wlanReady = false)
             if (all || "getWlanSecurityInfo" in failed) current = current.copy(securityInfo = WlanSecurityInfo(), securityReady = false)
             if (all || "getWlanWpsInfo" in failed) current = current.copy(wpsInfo = WpsInfo(), wpsReady = false)
-            if (all) current = current.copy(isLoading = false)
+            if (all) {
+                stateDataVersion = repository.localDataVersion
+                current = current.copy(isLoading = false)
+            }
             _state.value = current
         }
-        viewModelScope.launch { state.collect { repository.saveSnapshot("wifi", it.copy(saveResult = null), dataGeneration) } }
+        viewModelScope.launch { state.collect { saveSnapshot() } }
+        viewModelScope.launch {
+            var awaitingResult = repository.operations.state.value.let { it.owner?.startsWith("wifi") == true && it.phase == OperationPhase.Pending }
+            repository.operations.state.collect { operation ->
+                val wifiOperation = operation.owner?.startsWith("wifi") == true
+                if (wifiOperation && operation.phase == OperationPhase.Pending) awaitingResult = true
+                val finished = wifiOperation && operation.phase != OperationPhase.Pending && operation.phase != OperationPhase.Idle
+                val restored = if (finished) repository.snapshot<WifiState>("wifi") else null
+                val result = operation.message?.replace("结果尚未确认", "结果待确认")?.let {
+                    if (operation.owner == "wifi-wps" && operation.phase == OperationPhase.Confirmed) it.replace("已确认生效", "已提交") else it
+                }
+                _state.value = (restored ?: _state.value).copy(
+                    isSaving = operation.phase == OperationPhase.Pending,
+                    saveResult = _state.value.saveResult ?: result.takeIf { finished && (awaitingResult || operation.phase == OperationPhase.Failed) }
+                )
+                if (finished) {
+                    stateDataVersion = repository.localDataVersion
+                    awaitingResult = false
+                    wpsDeadline = repository.snapshot<Long>("wps-deadline") ?: wpsDeadline
+                    if (pageActive && _state.value.wpsReady && _state.value.wpsInfo.isMatching()) startWpsPolling()
+                }
+            }
+        }
         viewModelScope.launch {
             repository.operations.state.first { it.phase != OperationPhase.Pending }
             if (_state.value.isLoading) refresh()
@@ -74,18 +101,28 @@ class WifiViewModel @Inject constructor(private val repository: MiFiRepository) 
         viewModelScope.launch {
             try {
                 loadInfo()
+                repository.operations.recheck()
                 if (_state.value.wpsInfo.isMatching() && _state.value.wpsReady) startWpsPolling()
             } finally { _state.value = _state.value.copy(isRefreshing = false) }
         }
     }
 
-    private suspend fun loadInfo() = coroutineScope {
+    private fun saveSnapshot() {
+        if (stateDataVersion == repository.localDataVersion) {
+            repository.saveSnapshot("wifi", _state.value.copy(saveResult = null), dataGeneration)
+        }
+    }
+
+    private suspend fun loadInfo(): Boolean = coroutineScope {
+        val session = repository.generation
+        val dataVersion = repository.localDataVersion
         val wlanRequest = async { repository.getWlanInfo() }
         val securityRequest = async { repository.getWlanSecurityInfo() }
         val wpsRequest = async { repository.getWlanWpsInfo() }
         val wlan = wlanRequest.await()
         val security = securityRequest.await()
         val wps = wpsRequest.await()
+        if (session != repository.generation || dataVersion != repository.localDataVersion) return@coroutineScope false
         if (wlan.isFailure && security.isFailure && wps.isFailure) repository.invalidateLocalData()
         val failed = buildList {
             if (wlan.isFailure) add("WiFi 配置")
@@ -100,48 +137,50 @@ class WifiViewModel @Inject constructor(private val repository: MiFiRepository) 
             isLoading = false,
             error = failed.takeIf { it.isNotEmpty() }?.joinToString("、")?.plus("读取失败，请刷新后操作")
         )
+        stateDataVersion = repository.localDataVersion
+        saveSnapshot()
+        true
     }
 
     private fun save(ready: Boolean, label: String, write: suspend () -> Result<ApiResult>, confirmed: ((WifiState) -> Boolean)? = null, wps: Boolean = false) {
         if (_state.value.isSaving || _state.value.isRefreshing || repository.operations.busy) return
         if (!ready) { message("配置尚未读取成功，请刷新后重试"); return }
         val token = repository.claimMutation() ?: return
-        _state.value = _state.value.copy(isSaving = true)
-        viewModelScope.launch {
-            try {
+        _state.value = _state.value.copy(isSaving = true, saveResult = null)
+        var accepted = false
+        var failure: String? = null
+        var matches = 0
+        repository.operations.start(label, 90_000, owner = if (wps && confirmed == null) "wifi-wps" else "wifi",
+            verifyImmediately = true, verificationIntervalMillis = 2_000,
+            submit = {
                 val result = write()
-                if (repository.sessionExpired.value) {
-                    message("登录已失效，请重新登录")
-                    return@launch
+                accepted = result.getOrNull()?.isSuccess == true || isUncertainWriteFailure(result.exceptionOrNull())
+                if (!accepted) failure = operationFailureMessage(result.exceptionOrNull(), label)
+                if (wps && accepted) {
+                    wpsDeadline = android.os.SystemClock.elapsedRealtime() + 180_000L
+                    repository.saveSnapshot("wps-deadline", wpsDeadline, dataGeneration)
                 }
-                val accepted = result.getOrNull()?.isSuccess == true || isUncertainWriteFailure(result.exceptionOrNull())
-                val deadline = android.os.SystemClock.elapsedRealtime() + 90_000
-                val stable = if (accepted && confirmed != null) withTimeoutOrNull(90_000) {
-                    var count = 0
-                    while (true) {
-                        repository.foreground.first { it }
-                        if (android.os.SystemClock.elapsedRealtime() >= deadline) return@withTimeoutOrNull false
-                        loadInfo()
-                        count = if (confirmed(_state.value)) count + 1 else 0
-                        if (count >= 2) return@withTimeoutOrNull true
-                        delay(2_000)
-                    }
-                    @Suppress("UNREACHABLE_CODE") false
-                } == true else false
-                if (wps && accepted) loadInfo()
-                message(when {
-                    stable -> "$label 已确认生效"
-                    accepted && wps -> "$label 已提交"
-                    accepted -> "$label 结果待确认，请恢复连接后下拉检查"
-                    else -> operationFailureMessage(result.exceptionOrNull(), label)
-                })
-                if (wps && accepted) { wpsDeadline = android.os.SystemClock.elapsedRealtime() + 180_000L; startWpsPolling() }
-
-            } finally {
+                accepted && !repository.sessionExpired.value
+            }, verify = {
+                val fresh = loadInfo()
+                if (confirmed == null) accepted && !repository.sessionExpired.value
+                else {
+                    matches = if (fresh && confirmed(_state.value)) matches + 1 else 0
+                    matches >= 2
+                }
+            }, onResult = { success, text ->
                 repository.releaseMutation(token)
-                _state.value = _state.value.copy(isSaving = false)
-            }
-        }
+                if (dataGeneration == repository.generation) {
+                    val result = when {
+                        success && wps && confirmed == null -> "$label 已提交"
+                        success -> "$label 已确认生效"
+                        accepted -> "$label 结果待确认，请恢复连接后下拉检查"
+                        else -> failure ?: text
+                    }
+                    _state.value = _state.value.copy(isSaving = false, saveResult = result)
+                    saveSnapshot()
+                }
+            })
     }
 
     fun setWifiEnabled(enabled: Boolean) = save(_state.value.wlanReady, "WiFi 开关设置",

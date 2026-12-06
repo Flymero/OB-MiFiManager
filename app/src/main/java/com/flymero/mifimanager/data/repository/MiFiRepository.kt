@@ -45,12 +45,14 @@ class MiFiRepository @Inject constructor(
 
     private val gson = Gson()
     val sessionExpired get() = digestAuthInterceptor.sessionExpired
+    val authenticated get() = digestAuthInterceptor.authenticated
     val sessionScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
     val foreground = MutableStateFlow(true)
     val operations by lazy { OperationTracker(sessionScope, foreground, android.os.SystemClock::elapsedRealtime) }
     private val snapshots = ConcurrentHashMap<String, Any>()
     private val readFailures = MutableStateFlow<Map<String, Long>>(emptyMap())
     @Volatile private var localDataEpoch = 0L
+    val localDataVersion get() = localDataEpoch
 
     /** Clear cached and live data on read failures, including pages currently off screen. */
     fun observeReadFailures(scope: CoroutineScope, invalidate: (Set<String>) -> Unit) {
@@ -110,8 +112,19 @@ class MiFiRepository @Inject constructor(
         return token.takeIf { mutation.compareAndSet(0, it) }
     }
     fun releaseMutation(token: Long?) { if (token != null) mutation.compareAndSet(token, 0) }
-    suspend fun invalidateSessionData() = clearSessionState()
-    suspend fun endSession() { clearSessionState(); digestAuthInterceptor.clearCredentials() }
+    private val authenticationMutex = Mutex()
+    suspend fun invalidateSessionData() = authenticationMutex.withLock {
+        // A late expiry collector must not reset a login that has already replaced it.
+        if (sessionExpired.value) {
+            dataStore.suppressAutoLogin()
+            clearSessionState()
+        }
+    }
+    suspend fun endSession() = authenticationMutex.withLock {
+        dataStore.suppressAutoLogin()
+        clearSessionState()
+        digestAuthInterceptor.clearCredentials()
+    }
     private val planStore by lazy { SharedPlanStore(sessionScope, { "$sessionGeneration:${dataStore.getRechargeNo()}".takeIf { dataStore.getRechargeNo().isNotBlank() }.orEmpty() }) { queryPlanInfo() } }
     val planState get() = planStore.state
     suspend fun ensurePlanInfo() = planStore.load()
@@ -135,24 +148,30 @@ class MiFiRepository @Inject constructor(
         return flight.await() as T
     }
 
-    suspend fun login(username: String, password: String): Boolean = withContext(Dispatchers.IO) {
-        digestAuthInterceptor.clearCredentials()
+    suspend fun login(username: String, password: String): LoginResult {
+        // Do not queue another authentication behind a pending login or logout.
+        if (!authenticationMutex.tryLock()) return LoginResult.Busy
+        var attemptVersion: Long? = null
         try {
+          return withContext(Dispatchers.IO) {
+            digestAuthInterceptor.clearCredentials()
+            val version = digestAuthInterceptor.sessionVersion()
+            attemptVersion = version
             val challengeRequest = Request.Builder()
                 .url("http://192.168.1.1/login.cgi")
                 .build()
             val challengeResponse = okHttpClient.newBuilder()
                 .followRedirects(false)
                 .build()
-                .newCall(challengeRequest).execute()
+                .newCall(challengeRequest).awaitResponse()
 
-            val authHeader = challengeResponse.header("WWW-Authenticate")
-            challengeResponse.close()
-            if (authHeader == null || !authHeader.startsWith("Digest")) return@withContext false
+            val authHeader = challengeResponse.use { it.header("WWW-Authenticate") }
+            currentCoroutineContext().ensureActive()
+            if (authHeader == null || !authHeader.startsWith("Digest")) return@withContext LoginResult.InvalidResponse
 
             val params = parseDigestHeader(authHeader)
-            val realm = params["realm"] ?: return@withContext false
-            val nonce = params["nonce"] ?: return@withContext false
+            val realm = params["realm"]?.takeIf { it.isNotBlank() } ?: return@withContext LoginResult.InvalidResponse
+            val nonce = params["nonce"]?.takeIf { it.isNotBlank() } ?: return@withContext LoginResult.InvalidResponse
             val qop = params["qop"] ?: "auth"
             val nc = "00000001"
             val cnonce = generateCnonce()
@@ -185,18 +204,41 @@ class MiFiRepository @Inject constructor(
             val loginResponse = okHttpClient.newBuilder()
                 .followRedirects(false)
                 .build()
-                .newCall(loginRequest).execute()
-            val success = loginResponse.use { RouterProtocol.loginSucceeded(it.code, it.body?.string().orEmpty()) }
-            if (success) {
+                .newCall(loginRequest).awaitResponse()
+            val result = loginResponse.use {
+                val body = it.body?.string().orEmpty()
+                when {
+                    RouterProtocol.loginSucceeded(it.code, body) -> LoginResult.Success
+                    it.code == 401 || it.code == 403 || RouterProtocol.isAuthenticationFailure(body) -> LoginResult.InvalidCredentials
+                    else -> LoginResult.InvalidResponse
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            if (result == LoginResult.Success) withContext(Dispatchers.Main.immediate) {
+                if (digestAuthInterceptor.sessionVersion() != version) throw CancellationException("Authentication changed")
                 clearSessionState()
-                digestAuthInterceptor.updateCredentials(username, password)
-                digestAuthInterceptor.updateNonce(realm, nonce, qop, nextNonceCount = 2)
-            } else digestAuthInterceptor.clearCredentials()
-            success
+                currentCoroutineContext().ensureActive()
+                if (!digestAuthInterceptor.completeLogin(username, password, realm, nonce, qop, version)) {
+                    throw CancellationException("Authentication changed")
+                }
+                attemptVersion = digestAuthInterceptor.sessionVersion()
+                dataStore.allowAutoLogin()
+            }
+            result
+          }
         } catch (e: CancellationException) {
+            attemptVersion?.let(digestAuthInterceptor::clearCredentialsIfCurrent)
             throw e
+        } catch (_: java.net.SocketTimeoutException) {
+            return LoginResult.Timeout
+        } catch (_: java.io.InterruptedIOException) {
+            return LoginResult.Timeout
+        } catch (_: IOException) {
+            return LoginResult.Unreachable
         } catch (e: Exception) {
-            false
+            return LoginResult.InvalidResponse
+        } finally {
+            authenticationMutex.unlock()
         }
     }
 
@@ -245,12 +287,15 @@ class MiFiRepository @Inject constructor(
     suspend fun getStatisticsInfo(): Result<StatisticsInfo> = sharedRead("getStatisticsInfo") { localRead("getStatisticsInfo") { api.getStatisticsInfo() } }
     suspend fun getSimInfo(): Result<SimInfo> = localRead("getSimInfo") { api.getSimInfo() }
     suspend fun getSmsAuthTerminalList(): Result<SmsAuthTerminalList> = localRead("getSmsAuthTerminalList") { api.getSmsAuthTerminalList() }
-    suspend fun logout(): Result<Unit> = routerCall {
-        clearSessionState()
-        try {
-            api.logout()
-        } finally {
-            digestAuthInterceptor.clearCredentials()
+    suspend fun logout(): Result<Unit> = authenticationMutex.withLock {
+        dataStore.suppressAutoLogin()
+        routerCall {
+            clearSessionState()
+            try {
+                api.logout()
+            } finally {
+                digestAuthInterceptor.clearCredentials()
+            }
         }
     }
 

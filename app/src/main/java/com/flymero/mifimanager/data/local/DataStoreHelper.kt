@@ -8,18 +8,25 @@ import javax.inject.Singleton
 
 @Singleton
 class DataStoreHelper @Inject constructor(
-    @ApplicationContext val context: Context
+    @param:ApplicationContext val context: Context,
+    private val credentialCipher: CredentialCipher
 ) {
     private val prefs: SharedPreferences =
+        context.getSharedPreferences("mifi_settings", Context.MODE_PRIVATE)
+    private val credentialPrefs: SharedPreferences =
+        context.getSharedPreferences("mifi_credentials", Context.MODE_PRIVATE)
+    private val legacyPrefs: SharedPreferences =
         context.getSharedPreferences("mifi_prefs", Context.MODE_PRIVATE)
 
-    fun saveCredentials(username: String, password: String, rechargeNo: String) {
-        prefs.edit()
-            .putString("username", username)
-            .putString("password", password)
-            .putString("recharge_no", rechargeNo.trim())
-            .putBoolean("remember", true)
-            .apply()
+    init {
+        migrateSettings()
+    }
+
+    /** A false result only means remembering failed; it does not invalidate a successful login. */
+    @Synchronized
+    fun saveCredentials(username: String, password: String, rechargeNo: String): Boolean {
+        saveRechargeNo(rechargeNo)
+        return persistCredentials(username, password)
     }
 
     fun saveRechargeNo(rechargeNo: String) {
@@ -28,30 +35,99 @@ class DataStoreHelper @Inject constructor(
             .apply()
     }
 
+    @Synchronized
     fun clearLoginCredentials() {
-        prefs.edit()
-            .remove("username")
-            .remove("password")
-            .putBoolean("remember", false)
+        credentialPrefs.edit()
+            .remove(CREDENTIAL_USERNAME)
+            .remove(CREDENTIAL_PASSWORD)
             .apply()
+        removeLegacyCredentials()
     }
 
+    @Synchronized
     fun clearCredentials() {
-        prefs.edit()
-            .remove("username")
-            .remove("password")
-            .remove("recharge_no")
-            .putBoolean("remember", false)
-            .apply()
+        clearLoginCredentials()
+        prefs.edit().remove("recharge_no").apply()
+        legacyPrefs.edit().remove("recharge_no").apply()
     }
 
-    fun getSavedUsername(): String = prefs.getString("username", "") ?: ""
-    fun getSavedPassword(): String = prefs.getString("password", "") ?: ""
+    fun getSavedUsername(): String = readCredentials()?.username.orEmpty()
+    fun getSavedPassword(): String = readCredentials()?.password.orEmpty()
     fun getSavedRechargeNo(): String = (prefs.getString("recharge_no", "") ?: "").trim()
-    fun shouldRemember(): Boolean = prefs.getBoolean("remember", false)
+    fun shouldRemember(): Boolean = hasSavedCredentials()
 
-    fun hasSavedCredentials(): Boolean =
-        shouldRemember() && getSavedUsername().isNotEmpty() && getSavedPassword().isNotEmpty()
+    fun hasSavedCredentials(): Boolean = readCredentials() != null
+
+    @Synchronized
+    private fun readCredentials(): SavedCredentials? = try {
+        if (credentialPrefs.contains(CREDENTIAL_USERNAME) || credentialPrefs.contains(CREDENTIAL_PASSWORD)) {
+            // Never recover a damaged encrypted record by falling back to an older plaintext password.
+            removeLegacyCredentials()
+            val username = credentialPrefs.getString(CREDENTIAL_USERNAME, "").orEmpty()
+            val encrypted = credentialPrefs.getString(CREDENTIAL_PASSWORD, "").orEmpty()
+            require(username.isNotEmpty() && encrypted.isNotEmpty())
+            val password = credentialCipher.decrypt(encrypted)
+            require(password.isNotEmpty())
+            SavedCredentials(username, password)
+        } else {
+            val username = legacyPrefs.getString("username", "").orEmpty()
+            val password = legacyPrefs.getString("password", "").orEmpty()
+            if (legacyPrefs.getBoolean("remember", false) && username.isNotEmpty() && password.isNotEmpty() &&
+                persistCredentials(username, password)
+            ) {
+                SavedCredentials(username, password)
+            } else {
+                clearLoginCredentials()
+                null
+            }
+        }
+    } catch (_: Exception) {
+        clearLoginCredentials()
+        null
+    }
+
+    private fun persistCredentials(username: String, password: String): Boolean {
+        val saved = try {
+            require(username.isNotEmpty() && password.isNotEmpty())
+            val encrypted = credentialCipher.encrypt(password)
+            require(encrypted.isNotEmpty())
+            credentialPrefs.edit()
+                .putString(CREDENTIAL_USERNAME, username)
+                .putString(CREDENTIAL_PASSWORD, encrypted)
+                .commit()
+        } catch (_: Exception) {
+            false
+        }
+        if (saved) removeLegacyCredentials() else clearLoginCredentials()
+        return saved
+    }
+
+    private fun removeLegacyCredentials() {
+        legacyPrefs.edit().remove("username").remove("password").remove("remember").apply()
+    }
+
+    private fun migrateSettings() {
+        if (prefs.getBoolean(SETTINGS_MIGRATED, false)) return
+        val editor = prefs.edit()
+        listOf("recharge_no", "dashboard_card_order").forEach { key ->
+            if (!prefs.contains(key) && legacyPrefs.contains(key)) {
+                editor.putString(key, legacyPrefs.getString(key, null))
+            }
+        }
+        listOf("dark_mode", "plan_usage_hint_seen", "dashboard_edit_hint_seen", "auto_login_suppressed").forEach { key ->
+            if (!prefs.contains(key) && legacyPrefs.contains(key)) {
+                editor.putBoolean(key, legacyPrefs.getBoolean(key, false))
+            }
+        }
+        // This marker prevents a cleared recharge number from being imported again next launch.
+        editor.putBoolean(SETTINGS_MIGRATED, true).apply()
+    }
+
+    fun canAutoLogin(): Boolean = hasSavedCredentials() && !prefs.getBoolean("auto_login_suppressed", false)
+
+    fun suppressAutoLogin() { prefs.edit().putBoolean("auto_login_suppressed", true).apply() }
+
+    fun allowAutoLogin() { prefs.edit().putBoolean("auto_login_suppressed", false).apply() }
 
     fun getRechargeNo(): String = getSavedRechargeNo()
 
@@ -89,5 +165,13 @@ class DataStoreHelper @Inject constructor(
         prefs.edit()
             .putBoolean("dashboard_edit_hint_seen", true)
             .apply()
+    }
+
+    private data class SavedCredentials(val username: String, val password: String)
+
+    private companion object {
+        const val CREDENTIAL_USERNAME = "credential_username"
+        const val CREDENTIAL_PASSWORD = "credential_password"
+        const val SETTINGS_MIGRATED = "settings_migrated_v1"
     }
 }

@@ -63,6 +63,7 @@ class DeviceViewModel @Inject constructor(
     val state: StateFlow<DeviceState> = _state
 
     private val dataGeneration = repository.generation
+    private var stateDataVersion = repository.localDataVersion
     private var mutationToken: Long? = null
     private var carrierRefresh: Job? = null
     init {
@@ -76,10 +77,13 @@ class DeviceViewModel @Inject constructor(
             if (all || "getSimInfo" in failed) current = current.copy(simInfo = SimInfo(), simReady = false)
             if (all || "getFirmwareInfo" in failed) current = current.copy(firmwareInfo = FirmwareInfo())
             if (all || "getWlanMacFiltersInfo" in failed) current = current.copy(macFiltersInfo = WlanMacFiltersInfo(), macFiltersReady = false)
-            if (all) current = current.copy(routerReachable = false, isLoading = false)
+            if (all) {
+                stateDataVersion = repository.localDataVersion
+                current = current.copy(routerReachable = false, isLoading = false)
+            }
             _state.value = current
         }
-        viewModelScope.launch { state.collect { repository.saveSnapshot("settings", it.copy(actionResult = null), dataGeneration) } }
+        viewModelScope.launch { state.collect { saveSnapshot(it.copy(actionResult = null)) } }
         viewModelScope.launch {
             repository.planState.collect { plan ->
                 _state.value = _state.value.copy(planEquipment = plan.info?.equipment, isPlanLoading = plan.refreshing)
@@ -110,6 +114,8 @@ class DeviceViewModel @Inject constructor(
     }
 
     private suspend fun loadRouter(): Boolean = coroutineScope {
+        val session = repository.generation
+        val dataVersion = repository.localDataVersion
         val homeRequest = async { repository.getHomepageInfo() }
         val wanRequest = async { repository.getWanInfo() }
         val dhcpRequest = async { repository.getDhcpInfo() }
@@ -124,11 +130,13 @@ class DeviceViewModel @Inject constructor(
         val sim = simRequest.await()
         val firmware = firmwareRequest.await()
         val mac = macRequest.await()
+        if (session != repository.generation || dataVersion != repository.localDataVersion) return@coroutineScope false
         val results = listOf("设备信息" to home, "移动网络" to wan, "DHCP" to dhcp,
             "APN" to apn, "SIM" to sim, "固件" to firmware, "MAC 过滤" to mac)
         val failed = results.filter { it.second.isFailure }.map { it.first }
         val reachable = results.any { it.second.isSuccess }
         if (!reachable) repository.invalidateLocalData()
+        stateDataVersion = repository.localDataVersion
         val old = _state.value
         _state.value = old.copy(
             homepageInfo = home.getOrDefault(HomepageInfo()), wanInfo = wan.getOrDefault(WanInfo()),
@@ -144,6 +152,10 @@ class DeviceViewModel @Inject constructor(
             readError = failed.takeIf { it.isNotEmpty() }?.joinToString("、")?.plus("读取失败，对应设置暂不可修改")
         )
         failed.isEmpty()
+    }
+
+    private fun saveSnapshot(value: DeviceState = _state.value.copy(actionResult = null)) {
+        if (stateDataVersion == repository.localDataVersion) repository.saveSnapshot("settings", value, dataGeneration)
     }
 
 
@@ -171,13 +183,13 @@ class DeviceViewModel @Inject constructor(
             verify = {
                 val matches = !repository.sessionExpired.value && verify()
                 val recovered = !repository.operations.state.value.reconnecting || (matches && loadRouter())
-                repository.saveSnapshot("settings", _state.value.copy(actionResult = null), dataGeneration)
+                saveSnapshot()
                 matches && recovered
             },
             onResult = { success, text ->
                 _state.value = _state.value.copy(isMacFilterSyncing = false, operationAffectsConnection = false)
                 repository.releaseMutation(token)
-                repository.saveSnapshot("settings", _state.value.copy(operationInProgress = false, actionResult = null), dataGeneration)
+                saveSnapshot(_state.value.copy(operationInProgress = false, actionResult = null))
                 if (success) onConfirmed() else message(failure ?: text)
             }
         )
@@ -225,7 +237,7 @@ class DeviceViewModel @Inject constructor(
                             ((card.simIccid.isNotBlank() && home.iccid == card.simIccid) ||
                                 (card.simImsi.isNotBlank() && home.imsi == card.simImsi))
                         _state.value = _state.value.copy(homepageInfo = if (carrierMatches) home else home.copy(networkName = ""))
-                        repository.saveSnapshot("settings", _state.value.copy(actionResult = null), dataGeneration)
+                        saveSnapshot()
                     }
                 }
             })
@@ -248,11 +260,11 @@ class DeviceViewModel @Inject constructor(
             val uptime = read.getOrNull()?.runSeconds?.toLongOrNull()
             val rebooted = uptime != null && ((before >= 0 && uptime < before) || (before < 0 && wentOffline && uptime < 120))
             val recovered = rebooted && loadRouter()
-            repository.saveSnapshot("settings", _state.value.copy(actionResult = null), dataGeneration)
+            saveSnapshot()
             recovered
         }, onResult = { success, text ->
             repository.releaseMutation(token)
-            repository.saveSnapshot("settings", _state.value, dataGeneration)
+            saveSnapshot(_state.value)
             if (!success) message(text)
         })
     }

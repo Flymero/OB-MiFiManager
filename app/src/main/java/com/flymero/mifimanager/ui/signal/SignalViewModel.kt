@@ -80,12 +80,15 @@ class SignalViewModel @Inject constructor(private val repository: MiFiRepository
     }
 
     private suspend fun read() = coroutineScope {
+        val session = repository.generation
+        val dataVersion = repository.localDataVersion
         val engineering = async { repository.getEngineeringInfo() }
         val status = async { repository.getStatusInfo() }
         val connection = async { repository.getWanPdpContextInfo() }
         val eng = engineering.await()
         val statusResult = status.await()
         val pdpResult = connection.await()
+        if (session != repository.generation || dataVersion != repository.localDataVersion) return@coroutineScope
         val old = _state.value
         val pdp = pdpResult.getOrNull()?.activeContext()
         val fresh = pdpResult.isSuccess && statusResult.isSuccess

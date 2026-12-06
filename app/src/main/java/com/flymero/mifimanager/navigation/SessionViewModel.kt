@@ -10,6 +10,7 @@ import javax.inject.Inject
 @HiltViewModel
 class SessionViewModel @Inject constructor(private val repository: MiFiRepository) : ViewModel() {
     val expired = repository.sessionExpired
+    val authenticated = repository.authenticated
     init { viewModelScope.launch { expired.collect { if (it) repository.invalidateSessionData() } } }
     fun setForeground(value: Boolean) = repository.setForeground(value)
 }

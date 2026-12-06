@@ -56,6 +56,8 @@ object RouterProtocol {
         val jsonText = if (text.startsWith("HTTP/")) text.substringAfter("\r\n\r\n", "") else text
         val json = runCatching { JsonParser.parseString(jsonText) }.getOrNull() ?: return false
         if (!json.isJsonObject) return false
+        val loginStatus = json.asJsonObject.get("login_status")
+        if (loginStatus?.isJsonPrimitive == true && loginStatus.asString == "0") return true
         return listOf("result", "error", "status", "code", "message").any { key ->
             val value = json.asJsonObject.get(key)
             value?.isJsonPrimitive == true && value.asString.uppercase() in setOf("UNAUTHORIZED", "KICKOFF")

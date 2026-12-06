@@ -62,11 +62,12 @@ class RouterStateTest {
         "setWlanSecurity" to { ApiResult("success") },
         "setAccountManagement" to { ApiResult("success") }
     )
-    private val prefs = MemoryPreferences()
+    private val preferences = mutableMapOf<String?, MemoryPreferences>()
     private val context = object : ContextWrapper(null) {
-        override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs.proxy
+        override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences =
+            preferences.getOrPut(name) { MemoryPreferences() }.proxy
     }
-    private val dataStore = DataStoreHelper(context)
+    private val dataStore = DataStoreHelper(context, TestCredentialCipher())
     private val auth = DigestAuthInterceptor()
     private val api = Proxy.newProxyInstance(MiFiApi::class.java.classLoader, arrayOf(MiFiApi::class.java)) { _, method, args ->
         calls += method.name

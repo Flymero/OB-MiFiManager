@@ -78,7 +78,8 @@ fun InternetAuthScreen(viewModel: InternetAuthViewModel = hiltViewModel()) {
 
 
 
-    ExpressiveRefreshBox(refreshing = state.isRefreshing, onRefresh = viewModel::refresh, enabled = !state.smsSent) {
+    ExpressiveRefreshBox(refreshing = state.isRefreshing, onRefresh = viewModel::refresh,
+        enabled = !state.smsSent && !state.isSendingSms && !state.isVerifyingCode) {
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -129,8 +130,11 @@ fun InternetAuthScreen(viewModel: InternetAuthViewModel = hiltViewModel()) {
                     items(state.terminals, key = { it.terminalMac }) { terminal ->
                         AuthTerminalCard(
                             terminal = terminal,
+                            enabled = state.ready && !state.isRefreshing,
                             isVerifying = state.verifyingMac == terminal.terminalMac,
                             smsSent = state.smsSent && state.verifyingMac == terminal.terminalMac,
+                            isSendingSms = state.isSendingSms && state.verifyingMac == terminal.terminalMac,
+                            isVerifyingCode = state.isVerifyingCode && state.verifyingMac == terminal.terminalMac,
                             onSendSms = { phoneNum ->
                                 viewModel.sendSms(phoneNum, terminal.terminalMac)
                             },
@@ -154,8 +158,11 @@ fun InternetAuthScreen(viewModel: InternetAuthViewModel = hiltViewModel()) {
 @Composable
 private fun AuthTerminalCard(
     terminal: com.flymero.mifimanager.data.model.SmsAuthTerminal,
+    enabled: Boolean,
     isVerifying: Boolean,
     smsSent: Boolean,
+    isSendingSms: Boolean,
+    isVerifyingCode: Boolean,
     onSendSms: (String) -> Unit,
     onVerify: (String) -> Unit,
     onCancel: () -> Unit
@@ -163,6 +170,7 @@ private fun AuthTerminalCard(
     var phoneNum by remember { mutableStateOf("") }
     var verifyCode by remember { mutableStateOf("") }
     var showReauthConfirm by remember { mutableStateOf(false) }
+    LaunchedEffect(smsSent) { if (!smsSent) verifyCode = "" }
 
     val isAuth = terminal.isAuthenticated()
     val cardBorderColor by animateColorAsState(
@@ -186,7 +194,7 @@ private fun AuthTerminalCard(
             title = { Text("重新认证") },
             text = { Text("该设备已通过认证，确认要重新认证吗？") },
             confirmButton = {
-                TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = {
+                TextButton(enabled = enabled, shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = {
                     showReauthConfirm = false
                     onSendSms("")
                 }) { Text("确认") }
@@ -274,16 +282,25 @@ private fun AuthTerminalCard(
                                     label = { Text("手机号码") },
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = true,
+                                    enabled = enabled && !isSendingSms,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
                                 )
                                 Button(
                                     contentPadding = ButtonDefaults.ContentPadding,
                                     onClick = { onSendSms(phoneNum) },
                                     modifier = Modifier.fillMaxWidth(),
-                                    enabled = phoneNum.length >= 11,
+                                    enabled = enabled && !isSendingSms && phoneNum.trim().length >= 11,
                                     shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
                                 ) {
-                                    Text("发送验证码")
+                                    Text(if (isSendingSms) "正在发送…" else "发送验证码")
+                                }
+                                if (isVerifying) {
+                                    TextButton(
+                                        onClick = onCancel,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shapes = ButtonDefaults.shapes(),
+                                        contentPadding = ButtonDefaults.TextButtonContentPadding
+                                    ) { Text("取消") }
                                 }
                             }
                         } else {
@@ -294,6 +311,7 @@ private fun AuthTerminalCard(
                                     label = { Text("短信验证码") },
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = true,
+                                    enabled = enabled && !isVerifyingCode,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                                 )
                                 Row(
@@ -310,9 +328,9 @@ private fun AuthTerminalCard(
                                         contentPadding = ButtonDefaults.ContentPadding,
                                         onClick = { onVerify(verifyCode) },
                                         modifier = Modifier.weight(1f),
-                                        enabled = verifyCode.isNotEmpty(),
+                                        enabled = enabled && !isVerifyingCode && verifyCode.isNotBlank(),
                                         shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
-                                    ) { Text("验证") }
+                                    ) { Text(if (isVerifyingCode) "正在验证…" else "验证") }
                                 }
                             }
                         }
@@ -331,6 +349,7 @@ private fun AuthTerminalCard(
                         contentPadding = ButtonDefaults.ContentPadding,
                         onClick = { showReauthConfirm = true },
                         modifier = Modifier.fillMaxWidth(),
+                        enabled = enabled,
                         shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
                     ) {
                         Text("重新认证")

@@ -43,6 +43,27 @@ class RouterResponseTest {
         assertTrue(auth.sessionExpired.value)
     }
 
+    @Test fun explicitLoggedOutStatusExpiresAnOtherwiseReadableSession() {
+        assertTrue(auth.authenticated.value)
+        try {
+            request("""{"sys_mode":"17","run_seconds":"1","login_status":"0"}""", file = "json_status_info")
+            fail("Expected the explicit logged-out status to expire the session")
+        } catch (_: RouterAuthenticationException) { }
+        assertFalse(auth.authenticated.value)
+        assertTrue(auth.sessionExpired.value)
+    }
+
+    @Test fun lateLoggedOutStatusCannotInvalidateNewCredentials() {
+        try {
+            request("""{"login_status":"0"}""", file = "json_login_info", beforeResponse = {
+                auth.updateCredentials("new-user", "new-password")
+            })
+            fail("The old read still fails")
+        } catch (_: RouterAuthenticationException) { }
+        assertTrue(auth.authenticated.value)
+        assertEquals("new-user", auth.currentUsername())
+    }
+
     @Test fun emptyConfigIsAReadFailureAndDoesNotExpireValidCredentials() {
         try {
             request("{}")

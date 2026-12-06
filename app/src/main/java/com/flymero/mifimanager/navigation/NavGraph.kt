@@ -39,21 +39,18 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.flymero.mifimanager.data.local.DataStoreHelper
 import com.flymero.mifimanager.ui.auth.InternetAuthScreen
 import com.flymero.mifimanager.ui.GlobalMessageBus
 import com.flymero.mifimanager.ui.dashboard.DashboardScreen
 import com.flymero.mifimanager.ui.device.DeviceScreen
 import com.flymero.mifimanager.ui.devices.DevicesScreen
 import com.flymero.mifimanager.ui.login.LoginScreen
-import com.flymero.mifimanager.ui.login.LoginViewModel
 import com.flymero.mifimanager.ui.wifi.WifiScreen
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -94,30 +91,24 @@ fun MiFiNavHost() {
     val currentBaseRoute = currentRoute?.substringBefore("?")
 
     val context = androidx.compose.ui.platform.LocalContext.current
-    val shouldAutoLogin = remember {
-        val prefs = context.getSharedPreferences("mifi_prefs", android.content.Context.MODE_PRIVATE)
-        prefs.getBoolean("remember", false) &&
-            prefs.getString("username", "")?.isNotEmpty() == true &&
-            prefs.getString("password", "")?.isNotEmpty() == true
-    }
-    val startDestination = if (shouldAutoLogin) "dashboard" else "login"
-
     val isLoginRoute = currentBaseRoute?.startsWith("login") == true
     val sessionViewModel: SessionViewModel = hiltViewModel()
+    val authenticated by sessionViewModel.authenticated.collectAsState()
     LifecycleStartEffect(Unit) {
         sessionViewModel.setForeground(true)
         onStopOrDispose { sessionViewModel.setForeground(false) }
     }
     val sessionExpired by sessionViewModel.expired.collectAsState()
-    LaunchedEffect(sessionExpired, currentBaseRoute) {
-        if (sessionExpired && currentBaseRoute != null && !isLoginRoute) {
-            navController.navigate("login?fromLogout=true") {
+    LaunchedEffect(authenticated, sessionExpired, currentBaseRoute) {
+        // Restored navigation state after process death is not proof of authentication.
+        if (!authenticated && currentBaseRoute != null && !isLoginRoute) {
+            navController.navigate("login?fromLogout=$sessionExpired") {
                 popUpTo(0) { inclusive = true }
                 launchSingleTop = true
             }
         }
     }
-    val showBottomBar = currentBaseRoute != null && !isLoginRoute
+    val showBottomBar = authenticated && currentBaseRoute != null && !isLoginRoute
 
     val globalSnackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -151,7 +142,7 @@ fun MiFiNavHost() {
                             } == true,
                             onClick = {
                                 navController.navigate(screen.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
+                                    popUpTo(Screen.Dashboard.route) {
                                         saveState = true
                                     }
                                     launchSingleTop = true
@@ -166,7 +157,7 @@ fun MiFiNavHost() {
     ) { innerPadding ->
         NavHost(
             navController = navController,
-            startDestination = startDestination,
+            startDestination = "login",
             modifier = Modifier.padding(innerPadding),
             enterTransition = {
                 val target = targetState.destination.route?.substringBefore("?")
@@ -244,30 +235,36 @@ fun MiFiNavHost() {
                 LoginScreen(
                     fromLogout = fromLogout,
                     onLoginSuccess = {
-                        navController.navigate("dashboard") {
-                            popUpTo("login") { inclusive = true }
+                        if (sessionViewModel.authenticated.value) navController.navigate("dashboard") {
+                            popUpTo(0) { inclusive = true }
+                            launchSingleTop = true
                         }
                     }
                 )
             }
             composable("dashboard") {
-                DashboardScreen()
+                if (authenticated) DashboardScreen() else SessionLoading()
             }
-            composable("wifi") { WifiScreen() }
+            composable("wifi") { if (authenticated) WifiScreen() else SessionLoading() }
             composable("devices") {
-                DevicesScreen(onNavigateToAuth = { navController.navigate(AUTH_ROUTE) })
+                if (authenticated) DevicesScreen(onNavigateToAuth = { navController.navigate(AUTH_ROUTE) }) else SessionLoading()
             }
-            composable(AUTH_ROUTE) { InternetAuthScreen() }
+            composable(AUTH_ROUTE) { if (authenticated) InternetAuthScreen() else SessionLoading() }
             composable("device") {
-                DeviceScreen(
+                if (authenticated) DeviceScreen(
                     onLogout = {
                         navController.navigate("login?fromLogout=true") {
                             popUpTo(0) { inclusive = true }
                         }
                     }
-                )
+                ) else SessionLoading()
             }
         }
     }
 }
+}
+
+@Composable
+private fun SessionLoading() {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
 }

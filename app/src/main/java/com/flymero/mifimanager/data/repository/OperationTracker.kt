@@ -35,6 +35,7 @@ class OperationTracker(private val scope: CoroutineScope, private val foreground
 
     fun start(label: String, timeout: Long?, submit: suspend () -> Boolean, verify: suspend () -> Boolean,
               owner: String? = null, reconnecting: Boolean = false,
+              verifyImmediately: Boolean = false, verificationIntervalMillis: Long? = null,
               onResult: (Boolean, String) -> Unit = { _, _ -> }) {
         if (busy) return
         val token = ++generation
@@ -52,7 +53,10 @@ class OperationTracker(private val scope: CoroutineScope, private val foreground
                     if (!submitted) return@run false
                     var checks = 0
                     while (true) {
-                        delay(if (checks++ < 15) 2_000 else 5_000)
+                        if (checks != 0 || !verifyImmediately) {
+                            delay(verificationIntervalMillis ?: if (checks < 15) 2_000 else 5_000)
+                        }
+                        checks++
                         foreground.first { it }
                         if (deadline != null && clock() >= deadline) return@run false
                         val matches = verify()

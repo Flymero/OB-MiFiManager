@@ -7,12 +7,12 @@ import com.flymero.mifimanager.data.model.WlanMacFiltersInfo
 import com.flymero.mifimanager.data.api.operationFailureMessage
 import com.flymero.mifimanager.data.api.isUncertainWriteFailure
 import com.flymero.mifimanager.data.repository.MiFiRepository
+import com.flymero.mifimanager.data.repository.OperationPhase
 import com.flymero.mifimanager.ui.GlobalMessageBus
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
 import javax.inject.Inject
 
 data class DevicesState(
@@ -32,7 +32,9 @@ class DevicesViewModel @Inject constructor(
     private val repository: MiFiRepository,
     private val globalMessageBus: GlobalMessageBus
 ) : ViewModel() {
-    private val _state = MutableStateFlow(DevicesState())
+    private val _state = MutableStateFlow(DevicesState(isActing = repository.operations.state.value.let {
+        it.owner == "devices" && it.phase == OperationPhase.Pending
+    }))
     val state: StateFlow<DevicesState> = _state
     private var active = false
     private var polling: Job? = null
@@ -47,6 +49,17 @@ class DevicesViewModel @Inject constructor(
             if ("*" in failed || "getWlanMacFiltersInfo" in failed) current = current.copy(
                 macFiltersInfo = WlanMacFiltersInfo(), macFiltersReady = false)
             _state.value = current
+        }
+        viewModelScope.launch {
+            repository.operations.state.collect { operation ->
+                val wasActing = _state.value.isActing
+                val pending = operation.owner == "devices" && operation.phase == OperationPhase.Pending
+                _state.value = _state.value.copy(isActing = pending)
+                if (wasActing && !pending && active) {
+                    refresh(automatic = true)
+                    schedulePolling()
+                }
+            }
         }
     }
 
@@ -99,10 +112,13 @@ class DevicesViewModel @Inject constructor(
     }
 
     private suspend fun read(): Boolean = coroutineScope {
+        val session = repository.generation
+        val dataVersion = repository.localDataVersion
         val deviceRequest = async { repository.getDeviceManagementInfo() }
         val filtersRequest = async { repository.getWlanMacFiltersInfo() }
         val devices = deviceRequest.await()
         val filters = filtersRequest.await()
+        if (session != repository.generation || dataVersion != repository.localDataVersion) return@coroutineScope false
         if (devices.isFailure && filters.isFailure) repository.invalidateLocalData()
         _state.value = _state.value.copy(
             deviceInfo = devices.getOrDefault(DeviceManagementInfo()),
@@ -128,40 +144,35 @@ class DevicesViewModel @Inject constructor(
         val token = repository.claimMutation() ?: return
         _state.value = _state.value.copy(isActing = true)
         polling?.cancel()
-        viewModelScope.launch {
-            val label = if (blocked) "屏蔽设备" else "解除屏蔽"
-            try {
+        val session = repository.generation
+        val label = if (blocked) "屏蔽设备" else "解除屏蔽"
+        var accepted = false
+        var failure: String? = null
+        var stable = 0
+        repository.operations.start(label, 15_000, owner = "devices",
+            verifyImmediately = true, verificationIntervalMillis = 700,
+            submit = {
                 val result = if (blocked) repository.blockDevice(mac) else repository.unblockDevice(mac)
-                val accepted = result.getOrNull()?.isSuccess == true || isUncertainWriteFailure(result.exceptionOrNull())
-                val deadline = android.os.SystemClock.elapsedRealtime() + 15_000
-                val confirmed = if (accepted) withTimeoutOrNull(15_000) {
-                    var stable = 0
-                    while (true) {
-                        repository.foreground.first { it }
-                        if (android.os.SystemClock.elapsedRealtime() >= deadline) return@withTimeoutOrNull false
-                        val fresh = read()
-                        val current = _state.value
-                        val client = current.deviceInfo.clientList.firstOrNull { it.mac.equals(mac, true) }
-                        val denied = current.macFiltersInfo.denyList.any { it.mac.equals(mac, true) }
-                        val matches = if (blocked) client?.status == "2" || (current.macFiltersInfo.isEnabled() && denied)
-                            else client?.status != "2" && !denied
-                        stable = if (fresh && matches) stable + 1 else 0
-                        if (stable >= 2) return@withTimeoutOrNull true
-                        delay(700)
-                    }
-                    @Suppress("UNREACHABLE_CODE") false
-                } == true else false
-                globalMessageBus.post(when {
+                accepted = result.getOrNull()?.isSuccess == true || isUncertainWriteFailure(result.exceptionOrNull())
+                if (!accepted) failure = operationFailureMessage(result.exceptionOrNull(), label)
+                accepted && !repository.sessionExpired.value
+            }, verify = {
+                val fresh = read()
+                val current = _state.value
+                val client = current.deviceInfo.clientList.firstOrNull { it.mac.equals(mac, true) }
+                val denied = current.macFiltersInfo.denyList.any { it.mac.equals(mac, true) }
+                val matches = if (blocked) client?.status == "2" || (current.macFiltersInfo.isEnabled() && denied)
+                    else client?.status != "2" && !denied
+                stable = if (fresh && matches) stable + 1 else 0
+                stable >= 2
+            }, onResult = { confirmed, text ->
+                repository.releaseMutation(token)
+                if (session == repository.generation) globalMessageBus.post(when {
                     confirmed -> "$label 已确认生效"
                     accepted -> "$label 结果待确认，请恢复连接后下拉检查"
-                    else -> operationFailureMessage(result.exceptionOrNull(), label)
+                    else -> failure ?: text
                 })
-            } finally {
-                repository.releaseMutation(token)
-                _state.value = _state.value.copy(isActing = false)
-                refresh()
-            }
-        }
+            })
     }
 
     fun showMessage(message: String) { globalMessageBus.post(message) }

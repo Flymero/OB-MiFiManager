@@ -29,7 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Palette
@@ -72,7 +71,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.flymero.mifimanager.data.model.RouterValidation
 import com.flymero.mifimanager.data.model.DhcpInfo
 import com.flymero.mifimanager.data.model.HomepageInfo
-import com.flymero.mifimanager.data.model.SimCard
 import com.flymero.mifimanager.data.model.SimInfo
 import com.flymero.mifimanager.data.model.WanInfo
 import com.flymero.mifimanager.data.model.WlanMacFiltersInfo
@@ -84,8 +82,6 @@ import com.flymero.mifimanager.ui.components.MiFiActionContent
 import com.flymero.mifimanager.ui.components.MiFiActionSwitch
 import com.flymero.mifimanager.ui.theme.LocalThemeControl
 import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
-import com.flymero.mifimanager.ui.util.carrierTypeOf
-import com.flymero.mifimanager.ui.util.simCarrierName
 
 private data class NetworkModeOption(val value: String, val label: String)
 
@@ -103,12 +99,18 @@ fun DeviceScreen(
     var showResetDialog by remember { mutableStateOf(false) }
     var showPasswordDialog by remember { mutableStateOf(false) }
     var showNetworkModeSheet by remember { mutableStateOf(false) }
+    var showSimManagementSheet by remember { mutableStateOf(false) }
+    var pendingSimId by remember { mutableStateOf<String?>(null) }
     var showAddMacDialog by remember { mutableStateOf(false) }
     var showAddStaticIpDialog by remember { mutableStateOf(false) }
     var deviceInfoExpanded by remember { mutableStateOf(false) }
     var dnsExpanded by remember { mutableStateOf(false) }
     var staticIpExpanded by remember { mutableStateOf(false) }
 
+
+    LaunchedEffect(state.operationInProgress) {
+        if (!state.operationInProgress) pendingSimId = null
+    }
 
     LaunchedEffect(state.actionResult) {
         state.actionResult?.let {
@@ -183,7 +185,7 @@ fun DeviceScreen(
                 enabled = state.simReady && !actionLoading && !state.isRefreshing,
                 simInfo = simInfo,
                 homepageNetworkName = homepage.networkName,
-                onSwitchSim = viewModel::switchSim
+                onOpenSimSheet = { showSimManagementSheet = true }
             )
 
             NetworkCard(
@@ -233,6 +235,20 @@ fun DeviceScreen(
             Spacer(modifier = Modifier.height(24.dp))
         }
     }
+    }
+
+    if (showSimManagementSheet) {
+        SimManagementSheet(
+            simInfo = simInfo,
+            homepageNetworkName = homepage.networkName,
+            enabled = state.simReady && !actionLoading && !state.isRefreshing,
+            pendingSimId = pendingSimId.takeIf { state.operationInProgress },
+            onDismissRequest = { showSimManagementSheet = false },
+            onSwitchSim = { simId ->
+                viewModel.switchSim(simId)
+                pendingSimId = simId.takeIf { viewModel.state.value.operationInProgress }
+            }
+        )
     }
 
     if (showNetworkModeSheet) {
@@ -502,125 +518,30 @@ private fun DeviceInfoCard(
 }
 
 @Composable
-private fun SimManagementCard(
+internal fun SimManagementCard(
     loading: Boolean,
     enabled: Boolean,
     simInfo: SimInfo,
     homepageNetworkName: String,
-    onSwitchSim: (String) -> Unit
+    onOpenSimSheet: () -> Unit
 ) {
-    ManagementCard(title = "SIM 卡管理", icon = { Icon(Icons.Default.SimCard, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }) {
-        InfoRow("当前模式", when (simInfo.switchMode) { "0" -> "智能选网"; "1" -> "指定 SIM"; else -> "--" })
-        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+    val summary = simManagementSummary(simInfo, homepageNetworkName)
+    ManagementCard(
+        title = "SIM 卡管理",
+        icon = { Icon(Icons.Default.SimCard, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+    ) {
+        InfoRow("当前模式", summary.modeLabel)
+        InfoRow("当前 SIM", summary.currentSimLabel)
 
-        simInfo.simList.forEachIndexed { index, sim ->
-            val isCurrent = isCurrentSim(simInfo, sim)
-            val carrierText = simCarrierName(
-                sim = sim,
-                currentSimId = simInfo.currentSimId,
-                networkName = homepageNetworkName
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Crossfade(targetState = carrierText, animationSpec = mifiFastEffectsSpec(), label = "sim-carrier-$index") { carrier ->
-                        Text(
-                            text = "${simSlotLabel(sim, index)}（$carrier）",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal
-                        )
-                    }
-                    if (sim.isPresent()) {
-                        Text(
-                            text = "ICCID: ${sim.simIccid}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        Text(
-                            text = "未插入",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier.width(76.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val actionState = when {
-                        !sim.isPresent() -> "absent"
-                        loading -> "switch"
-                        isCurrent -> "current"
-                        sim.isBanned() -> "banned"
-                        else -> "switch"
-                    }
-                    Crossfade(targetState = actionState, animationSpec = mifiFastEffectsSpec(), label = "sim-action-$index") { action ->
-                        when (action) {
-                            "absent" -> Text(
-                                text = "未插入",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            "current" -> Icon(
-                                Icons.Default.Check,
-                                contentDescription = "当前选择",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            "banned" -> Text(
-                                text = "已禁用",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.error,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            else -> TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, enabled = enabled, onClick = { onSwitchSim(sim.simId) }) {
-                                MiFiActionContent(loading) { Text("切换") }
-                            }
-                        }
-                    }
-                }
-            }
-            if (index != simInfo.simList.lastIndex) {
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-            }
-        }
-
-        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedButton(
+            contentPadding = ButtonDefaults.ContentPadding,
+            shapes = ButtonDefaults.shapes(),
+            enabled = enabled,
+            onClick = onOpenSimSheet,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Text(
-                text = "智能选网",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (simInfo.switchMode == "0") FontWeight.SemiBold else FontWeight.Normal
-            )
-            Box(
-                modifier = Modifier.width(76.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Crossfade(targetState = simInfo.switchMode == "0" && !loading, animationSpec = mifiFastEffectsSpec(), label = "smart-sim-action") { current ->
-                    if (current) {
-                        Icon(
-                            Icons.Default.Check,
-                            contentDescription = "当前模式",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    } else {
-                        TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, enabled = enabled, onClick = { onSwitchSim("4") }) {
-                            MiFiActionContent(loading) { Text("切换") }
-                        }
-                    }
-                }
-            }
+            MiFiActionContent(loading) { Text("切换 SIM 卡") }
         }
     }
 }
@@ -1077,22 +998,6 @@ private val MAC_ADDRESS_REGEX = Regex("^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 
 private fun isValidMacAddress(value: String): Boolean =
     MAC_ADDRESS_REGEX.matches(value.trim())
-
-private fun simSlotLabel(sim: SimCard, index: Int): String {
-    val backendName = sim.simName.trim()
-    return if (backendName.isNotBlank() && carrierTypeOf(backendName) == null) {
-        backendName
-    } else {
-        "SIM${index + 1}"
-    }
-}
-
-private fun isCurrentSim(
-    simInfo: SimInfo,
-    sim: SimCard
-): Boolean {
-    return sim.simId == simInfo.currentSimId && simInfo.currentSimBanned != "1"
-}
 
 private fun copyToClipboard(context: Context, label: String, value: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

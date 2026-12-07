@@ -6,12 +6,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,17 +17,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.RestartAlt
@@ -69,17 +60,14 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.flymero.mifimanager.data.model.RouterValidation
-import com.flymero.mifimanager.data.model.DhcpInfo
 import com.flymero.mifimanager.data.model.HomepageInfo
 import com.flymero.mifimanager.data.model.SimInfo
 import com.flymero.mifimanager.data.model.WanInfo
-import com.flymero.mifimanager.data.model.WlanMacFiltersInfo
 import com.flymero.mifimanager.ui.components.LocalAppToast
 import com.flymero.mifimanager.ui.components.InfoRow
 import com.flymero.mifimanager.ui.components.KeyValueRow
 import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 import com.flymero.mifimanager.ui.components.MiFiActionContent
-import com.flymero.mifimanager.ui.components.MiFiActionSwitch
 import com.flymero.mifimanager.ui.theme.LocalThemeControl
 import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
 
@@ -101,15 +89,24 @@ fun DeviceScreen(
     var showNetworkModeSheet by remember { mutableStateOf(false) }
     var showSimManagementSheet by remember { mutableStateOf(false) }
     var pendingSimId by remember { mutableStateOf<String?>(null) }
-    var showAddMacDialog by remember { mutableStateOf(false) }
-    var showAddStaticIpDialog by remember { mutableStateOf(false) }
+    var networkSettingsSheet by remember { mutableStateOf<NetworkSettingsSheet?>(null) }
+    var pendingNetworkAction by remember { mutableStateOf<NetworkSettingsPending?>(null) }
     var deviceInfoExpanded by remember { mutableStateOf(false) }
-    var dnsExpanded by remember { mutableStateOf(false) }
-    var staticIpExpanded by remember { mutableStateOf(false) }
 
 
     LaunchedEffect(state.operationInProgress) {
-        if (!state.operationInProgress) pendingSimId = null
+        if (!state.operationInProgress) {
+            pendingSimId = null
+            pendingNetworkAction = null
+        }
+    }
+
+    fun startNetworkAction(action: NetworkSettingsAction, target: String = "", operation: () -> Unit): Boolean {
+        if (viewModel.state.value.operationInProgress || viewModel.state.value.isRefreshing) return false
+        operation()
+        val started = viewModel.state.value.operationInProgress
+        if (started) pendingNetworkAction = NetworkSettingsPending(action, target)
+        return started
     }
 
     LaunchedEffect(state.actionResult) {
@@ -196,28 +193,23 @@ fun DeviceScreen(
                 onOpenModeSheet = { showNetworkModeSheet = true }
             )
 
-            DhcpCard(
-                loading = actionLoading,
-                enabled = state.dhcpReady && !actionLoading && !state.isRefreshing,
+            LocalNetworkCard(
                 dhcp = dhcp,
-                dnsExpanded = dnsExpanded,
-                onToggleDns = { dnsExpanded = !dnsExpanded },
-                onSaveDns = viewModel::saveDns,
-                staticIpExpanded = staticIpExpanded,
-                onToggleStaticIp = { staticIpExpanded = !staticIpExpanded },
-                onAddStaticIp = { showAddStaticIpDialog = true },
-                onDeleteStaticIp = viewModel::deleteStaticIp
+                isReady = state.dhcpReady,
+                enabled = !actionLoading && !state.isRefreshing,
+                onOpen = { networkSettingsSheet = it }
             )
 
             MacBlacklistCard(
-                loading = actionLoading,
+                loading = state.operationInProgress && pendingNetworkAction?.action == NetworkSettingsAction.TOGGLE_BLACKLIST,
                 macFilters = state.macFiltersInfo,
                 isSyncing = state.isMacFilterSyncing || state.isRefreshing,
                 isReady = state.macFiltersReady,
-                enabled = state.macFiltersReady && !actionLoading && !state.isRefreshing && state.macFiltersInfo.isBlacklistMode(),
-                onToggleEnabled = viewModel::setMacBlacklistEnabled,
-                onAddMac = { showAddMacDialog = true },
-                onRemoveMac = viewModel::removeMacFromBlacklist
+                enabled = !actionLoading && !state.isRefreshing,
+                onToggleEnabled = { enabled ->
+                    startNetworkAction(NetworkSettingsAction.TOGGLE_BLACKLIST) { viewModel.setMacBlacklistEnabled(enabled) }
+                },
+                onOpenManagement = { networkSettingsSheet = NetworkSettingsSheet.BLACKLIST }
             )
 
             ActionsCard(
@@ -235,6 +227,54 @@ fun DeviceScreen(
             Spacer(modifier = Modifier.height(24.dp))
         }
     }
+    }
+
+    val pendingNetwork = pendingNetworkAction.takeIf { state.operationInProgress }
+    when (networkSettingsSheet) {
+        NetworkSettingsSheet.DHCP -> DhcpDetailsSheet(dhcp, state.dhcpReady) { networkSettingsSheet = null }
+        NetworkSettingsSheet.DNS -> DnsSettingsSheet(
+            dhcp = dhcp,
+            isReady = state.dhcpReady,
+            enabled = !actionLoading && !state.isRefreshing,
+            loading = pendingNetwork?.action == NetworkSettingsAction.SAVE_DNS,
+            onDismissRequest = { networkSettingsSheet = null },
+            onSave = { custom, first, second ->
+                startNetworkAction(NetworkSettingsAction.SAVE_DNS) { viewModel.saveDns(custom, first, second) }
+            }
+        )
+        NetworkSettingsSheet.STATIC_IP -> StaticIpBindingsSheet(
+            dhcp = dhcp,
+            isReady = state.dhcpReady,
+            enabled = !actionLoading && !state.isRefreshing,
+            pending = pendingNetwork,
+            onDismissRequest = { networkSettingsSheet = null },
+            onAdd = { mac, ip ->
+                startNetworkAction(NetworkSettingsAction.ADD_STATIC_IP) { viewModel.addStaticIp(mac, ip) }
+            },
+            onRemove = { mac ->
+                startNetworkAction(NetworkSettingsAction.REMOVE_STATIC_IP, RouterValidation.normalizeMac(mac)) { viewModel.deleteStaticIp(mac) }
+            }
+        )
+        NetworkSettingsSheet.BLACKLIST -> MacBlacklistSheet(
+            macFilters = state.macFiltersInfo,
+            isReady = state.macFiltersReady,
+            isSyncing = state.isMacFilterSyncing || state.isRefreshing,
+            enabled = !actionLoading && !state.isRefreshing,
+            pending = pendingNetwork,
+            onDismissRequest = { networkSettingsSheet = null },
+            onAdd = { mac ->
+                if (blacklistMacError(viewModel.state.value.macFiltersInfo, mac) != null) false
+                else startNetworkAction(NetworkSettingsAction.ADD_BLACKLIST) { viewModel.addMacToBlacklist(mac) }
+            },
+            onRemove = { mac ->
+                // Resolve the current index by MAC identity instead of keeping a stale list index.
+                val index = blacklistEntryIndex(viewModel.state.value.macFiltersInfo, mac)
+                if (index >= 0) startNetworkAction(NetworkSettingsAction.REMOVE_BLACKLIST, RouterValidation.normalizeMac(mac)) {
+                    viewModel.removeMacFromBlacklist(index)
+                }
+            }
+        )
+        null -> Unit
     }
 
     if (showSimManagementSheet) {
@@ -395,88 +435,6 @@ fun DeviceScreen(
         )
     }
 
-    if (showAddMacDialog) {
-        var macAddress by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showAddMacDialog = false },
-            title = { Text("添加黑名单 MAC") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = macAddress,
-                        onValueChange = { macAddress = it.uppercase().replace('，', ',') },
-                        label = { Text("MAC 地址") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    Text(
-                        text = "示例：AA:BB:CC:DD:EE:FF",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (state.macFiltersInfo.currentDeviceMac.isNotBlank()) {
-                        Text(
-                            text = "当前设备 MAC：${state.macFiltersInfo.currentDeviceMac}，不会允许加入黑名单",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    shapes = ButtonDefaults.shapes(),
-                    contentPadding = ButtonDefaults.TextButtonContentPadding,
-                    onClick = {
-                        showAddMacDialog = false
-                        viewModel.addMacToBlacklist(macAddress)
-                    },
-                    enabled = isValidMacAddress(macAddress)
-                ) { Text("添加") }
-            },
-            dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = { showAddMacDialog = false }) { Text("取消") } }
-        )
-    }
-
-    if (showAddStaticIpDialog) {
-        var staticMac by remember { mutableStateOf("") }
-        var staticIp by remember { mutableStateOf("192.168.1.") }
-        AlertDialog(
-            onDismissRequest = { showAddStaticIpDialog = false },
-            title = { Text("添加静态 IP 绑定") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = staticMac,
-                        onValueChange = { staticMac = it.uppercase() },
-                        label = { Text("MAC 地址") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = staticIp,
-                        onValueChange = { staticIp = it },
-                        label = { Text("IP 地址") },
-                        supportingText = { Text(RouterValidation.staticIpError(dhcp, staticMac, staticIp) ?: "地址可用") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    shapes = ButtonDefaults.shapes(),
-                    contentPadding = ButtonDefaults.TextButtonContentPadding,
-                    onClick = {
-                        showAddStaticIpDialog = false
-                        viewModel.addStaticIp(staticMac, staticIp)
-                    },
-                    enabled = state.dhcpReady && !actionLoading && RouterValidation.staticIpError(dhcp, staticMac, staticIp) == null
-                ) { Text("添加") }
-            },
-            dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = { showAddStaticIpDialog = false }) { Text("取消") } }
-        )
-    }
 }
 
 
@@ -567,280 +525,6 @@ private fun NetworkCard(
 }
 
 @Composable
-private fun DhcpCard(
-    loading: Boolean,
-    enabled: Boolean,
-    dhcp: DhcpInfo,
-    dnsExpanded: Boolean,
-    onToggleDns: () -> Unit,
-    onSaveDns: (Boolean, String, String) -> Unit,
-    staticIpExpanded: Boolean,
-    onToggleStaticIp: () -> Unit,
-    onAddStaticIp: () -> Unit,
-    onDeleteStaticIp: (String) -> Unit
-) {
-    var dns1 by remember { mutableStateOf(dhcp.dns1) }
-    var dns2 by remember { mutableStateOf(dhcp.dns2) }
-    var previousDns by remember { mutableStateOf(dhcp.dns1 to dhcp.dns2) }
-    LaunchedEffect(dhcp.dns1, dhcp.dns2) {
-        if (dns1 == previousDns.first && dns2 == previousDns.second) {
-            dns1 = dhcp.dns1; dns2 = dhcp.dns2
-        }
-        previousDns = dhcp.dns1 to dhcp.dns2
-    }
-
-    ManagementCard(title = "DHCP 设置") {
-        InfoRow("状态", when (dhcp.status) { "1" -> "启用"; "0" -> "禁用"; else -> "--" })
-        InfoRow("IP 地址", dhcp.ip.ifBlank { "--" })
-        InfoRow("子网掩码", dhcp.mask.ifBlank { "--" })
-        InfoRow("地址池", "${dhcp.start.ifBlank { "--" }} - ${dhcp.end.ifBlank { "--" }}")
-        InfoRow("租约时间", dhcp.leaseTime.toLongOrNull()?.let { "${it / 3600} 小时" } ?: "--")
-
-        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onToggleDns)
-                .padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("自定义 DNS", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Icon(
-                if (dnsExpanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        AnimatedVisibility(dnsExpanded) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = if (dhcp.dnsEnable == "1") "已启用自定义 DNS" else "使用运营商默认 DNS",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = dns1,
-                    onValueChange = { dns1 = it },
-                    label = { Text("DNS 1") },
-                    enabled = enabled,
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = dns2,
-                    onValueChange = { dns2 = it },
-                    label = { Text("DNS 2") },
-                    enabled = enabled,
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        contentPadding = ButtonDefaults.ContentPadding,
-                        shapes = ButtonDefaults.shapes(),
-                        enabled = enabled,
-                        onClick = { onSaveDns(false, "", "") },
-                        modifier = Modifier.weight(1f)
-                    ) { MiFiActionContent(loading) { Text("恢复默认") } }
-                    Button(
-                        contentPadding = ButtonDefaults.ContentPadding,
-                        shapes = ButtonDefaults.shapes(),
-                        onClick = { onSaveDns(true, dns1, dns2) },
-                        modifier = Modifier.weight(1f),
-                        enabled = enabled && RouterValidation.dnsError(true, dns1, dns2) == null
-                    ) { MiFiActionContent(loading) { Text("保存") } }
-                }
-            }
-        }
-
-        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onToggleStaticIp)
-                .padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("静态 IP 绑定", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Icon(
-                if (staticIpExpanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        AnimatedVisibility(staticIpExpanded) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (dhcp.fixedIpList.isEmpty()) {
-                    Text(
-                text = if (dhcp.ip.isBlank()) "--" else "暂无静态 IP 绑定",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    dhcp.fixedIpList.forEach { entry ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(entry.mac, style = MaterialTheme.typography.bodySmall)
-                                Text(entry.ip, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                            }
-                            TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, enabled = enabled, onClick = { onDeleteStaticIp(entry.mac) }) {
-                                MiFiActionContent(loading) {
-                                    Icon(Icons.Default.DeleteOutline, contentDescription = "删除静态 IP 绑定")
-                                }
-                            }
-                        }
-                        HorizontalDivider()
-                    }
-                }
-                OutlinedButton(contentPadding = ButtonDefaults.ContentPadding, shapes = ButtonDefaults.shapes(), enabled = enabled, onClick = onAddStaticIp, modifier = Modifier.fillMaxWidth()) {
-                    MiFiActionContent(loading) {
-                        Icon(Icons.Default.Add, contentDescription = null)
-                        Text("  添加绑定")
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MacBlacklistCard(
-    loading: Boolean,
-    macFilters: WlanMacFiltersInfo,
-    isSyncing: Boolean,
-    isReady: Boolean,
-    enabled: Boolean,
-    onToggleEnabled: (Boolean) -> Unit,
-    onAddMac: () -> Unit,
-    onRemoveMac: (Int) -> Unit
-) {
-    ManagementCard(title = "MAC 黑名单管理") {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "总开关",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium
-                )
-                Crossfade(
-                    targetState = when {
-                        isSyncing -> "正在同步…"
-                        !isReady -> "--"
-                        macFilters.mode == "1" -> "当前为白名单模式"
-                        !macFilters.isBlacklistMode() -> "未知过滤模式"
-                        macFilters.isEnabled() -> "已启用"
-                        else -> "未启用"
-                    },
-                    animationSpec = mifiFastEffectsSpec(),
-                    label = "mac-filter-status"
-                ) { status ->
-                    Text(
-                        text = status,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            MiFiActionSwitch(
-                label = "MAC 黑名单",
-                loading = loading,
-                checked = macFilters.isEnabled() && macFilters.isBlacklistMode(),
-                onCheckedChange = onToggleEnabled,
-                enabled = enabled && !isSyncing
-            )
-        }
-
-        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-        InfoRow("过滤模式", when (macFilters.mode) { "1" -> "白名单模式"; "2" -> "黑名单模式"; else -> "--" })
-
-        if (isSyncing) {
-            Text(
-                text = "正在读取路由器的过滤配置。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-        } else if (isReady && !macFilters.isBlacklistMode()) {
-            Text("设备当前使用白名单，请在路由器管理页调整过滤模式。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else if (isReady && !macFilters.isEnabled()) {
-            Text(
-                text = "当前未生效，开启后才会按黑名单拦截。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-        }
-
-        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-        Text(
-            text = "已加入的 MAC 列表",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold
-        )
-
-        if (macFilters.blacklistEntries().isEmpty()) {
-            Text(
-                text = if (isSyncing) "列表同步中…" else if (isReady) "暂无黑名单 MAC" else "--",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 6.dp)
-            )
-        } else {
-            macFilters.blacklistEntries().forEachIndexed { index, entry ->
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = entry.mac.ifBlank { "--" },
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(
-                        shapes = ButtonDefaults.shapes(),
-                        contentPadding = ButtonDefaults.TextButtonContentPadding,
-                        onClick = { onRemoveMac(index) },
-                        enabled = enabled && !isSyncing
-                    ) {
-                        MiFiActionContent(loading) {
-                            Icon(Icons.Default.DeleteOutline, contentDescription = null)
-                            Text(" 删除")
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedButton(
-            contentPadding = ButtonDefaults.ContentPadding,
-            shapes = ButtonDefaults.shapes(),
-            onClick = onAddMac,
-            modifier = Modifier.fillMaxWidth(),
-            enabled = enabled && !isSyncing
-        ) {
-            MiFiActionContent(loading) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Text("  手动添加")
-            }
-        }
-    }
-}
-
-@Composable
 private fun ActionsCard(
     loading: Boolean,
     enabled: Boolean,
@@ -913,7 +597,7 @@ private fun DangerZoneCard(loading: Boolean, enabled: Boolean, onRestoreFactory:
 }
 
 @Composable
-private fun ManagementCard(
+internal fun ManagementCard(
     title: String,
     icon: @Composable (() -> Unit)? = null,
     content: @Composable () -> Unit
@@ -993,11 +677,6 @@ private fun networkModeOptions(defaultMode: String): List<NetworkModeOption> = w
     )
     else -> emptyList()
 }
-
-private val MAC_ADDRESS_REGEX = Regex("^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
-
-private fun isValidMacAddress(value: String): Boolean =
-    MAC_ADDRESS_REGEX.matches(value.trim())
 
 private fun copyToClipboard(context: Context, label: String, value: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

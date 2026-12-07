@@ -16,3 +16,23 @@ local.properties
 *.keystore
 references/
 PROJECT_HANDOFF.md
+
+# Local Kotlin compiler cache
+/.kotlin/
+
+# Local development notes, references and UI validation artifacts.
+# Existing tracked source/documentation stays tracked; new files here are local only.
+/docs/
+/screenshots/
+/screen-recordings/
+/test-data/
+/testdata/
+/test-output/
+/test-results/
+/artifacts/
+/.local/
+**/probe-build/
+
+# Runtime logs and diagnostic dumps (not app assets or unit-test source).
+*.log
+*.hprof

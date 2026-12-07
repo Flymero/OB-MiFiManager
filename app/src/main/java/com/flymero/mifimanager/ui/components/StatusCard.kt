@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -288,7 +289,9 @@ fun StatusCard(
 data class DeviceMenuItem(
     val label: String,
     val onClick: () -> Unit,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val loading: Boolean = false,
+    val dismissOnClick: Boolean = true
 )
 
 @Composable
@@ -305,6 +308,11 @@ fun DeviceListItem(
     extraInfo: String? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val menuBusy = menuItems.any { it.loading }
+    LaunchedEffect(menuBusy) {
+        // A write keeps its menu visible through the existing readback confirmation.
+        if (!menuBusy) expanded = false
+    }
     val containerColor by animateColorAsState(
         targetValue = if (isBlocked) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surface,
         animationSpec = mifiFastEffectsSpec(),
@@ -419,19 +427,22 @@ fun DeviceListItem(
                     IconButton(
                         shapes = IconButtonDefaults.shapes(),
                         onClick = { expanded = true },
+                        enabled = !menuBusy,
                         colors = IconButtonDefaults.iconButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
                         )
                     ) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "更多")
+                        MiFiActionContent(loading = menuBusy) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "更多")
+                        }
                     }
                     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                         menuItems.forEach { item ->
                             DropdownMenuItem(
-                                text = { Text(item.label) },
-                                enabled = item.enabled,
+                                text = { MiFiActionContent(loading = item.loading) { Text(item.label) } },
+                                enabled = item.enabled && !item.loading,
                                 onClick = {
-                                    expanded = false
+                                    if (item.dismissOnClick) expanded = false
                                     item.onClick()
                                 }
                             )

@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -30,7 +29,6 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenu
@@ -41,14 +39,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,6 +52,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,10 +65,13 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.flymero.mifimanager.data.model.WpsInfo
 import com.flymero.mifimanager.data.model.RouterValidation
-import com.flymero.mifimanager.navigation.LocalGlobalSnackbar
+import com.flymero.mifimanager.ui.components.LocalAppToast
 import com.flymero.mifimanager.ui.components.CardTitle
 import com.flymero.mifimanager.ui.components.KeyValueRow
+import com.flymero.mifimanager.ui.components.MiFiActionContent
+import com.flymero.mifimanager.ui.components.MiFiActionSwitch
 import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
+import com.flymero.mifimanager.ui.components.MiFiSwitch
 import com.flymero.mifimanager.ui.components.SectionCard
 import com.flymero.mifimanager.ui.components.SectionDivider
 import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
@@ -83,7 +82,7 @@ import com.flymero.mifimanager.ui.theme.mifiFastSpatialSpec
 fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsState()
     PageActivityEffect(onActive = viewModel::setActive)
-    val snackbarHostState = LocalGlobalSnackbar.current
+    val appToast = LocalAppToast.current
 
     var ssid by remember { mutableStateOf(state.securityInfo.decodedSsid()) }
     var password by remember { mutableStateOf(state.securityInfo.currentKey()) }
@@ -131,7 +130,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
 
     LaunchedEffect(state.saveResult) {
         state.saveResult?.let {
-            snackbarHostState.showSnackbar(it)
+            appToast.show(it)
             viewModel.clearResult()
         }
     }
@@ -183,7 +182,13 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(checked = state.wlanInfo.wlanEnable == "1", onCheckedChange = viewModel::setWifiEnabled, enabled = state.canEditWlan)
+                    MiFiActionSwitch(
+                        label = "WiFi 开关",
+                        checked = state.wlanInfo.wlanEnable == "1",
+                        onCheckedChange = viewModel::setWifiEnabled,
+                        loading = state.isSaving,
+                        enabled = state.canEditWlan
+                    )
                 }
             }
 
@@ -193,6 +198,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                     OutlinedTextField(
                         value = ssid,
                         onValueChange = { ssid = it },
+                        enabled = state.canEditSecurity,
                         label = { Text("SSID（网络名称）") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
@@ -201,6 +207,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
+                        enabled = state.canEditSecurity,
                         label = { Text("密码") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
@@ -238,7 +245,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Switch(checked = state.securityReady && !ssidBroadcast, onCheckedChange = { ssidBroadcast = !it }, enabled = state.canEditSecurity)
+                        MiFiSwitch(label = "隐藏 SSID", checked = state.securityReady && !ssidBroadcast, onCheckedChange = { ssidBroadcast = !it }, enabled = state.canEditSecurity)
                     }
 
                     Surface(
@@ -273,7 +280,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                         modifier = Modifier.align(Alignment.End),
                         shapes = ButtonDefaults.shapes(shape = CircleShape)
                     ) {
-                        SavingButtonContent(isSaving = state.isSaving, text = "保存设置")
+                        MiFiActionContent(loading = state.isSaving) { Text("保存设置") }
                     }
                 }
             }
@@ -297,7 +304,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(checked = state.wlanReady && autoChannel, onCheckedChange = { autoChannel = it }, enabled = state.canEditWlan)
+                    MiFiSwitch(label = "自动信道", checked = state.wlanReady && autoChannel, onCheckedChange = { autoChannel = it }, enabled = state.canEditWlan)
                 }
                 AnimatedVisibility(
                     visible = state.wlanReady && !autoChannel,
@@ -310,12 +317,14 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                             selectedChannel = selectedChannel,
                             firstChannel = state.wlanInfo.firstChannel.toIntOrNull() ?: 1,
                             lastChannel = state.wlanInfo.lastChannel.toIntOrNull() ?: 13,
+                            enabled = state.canEditWlan,
                             onChannelSelected = { selectedChannel = it }
                         )
                         SectionDivider()
                         BandwidthSelector(
                             selectedBandwidth = selectedBandwidth,
                             only20m = state.wlanInfo.only20m == "1",
+                            enabled = state.canEditWlan,
                             onBandwidthSelected = { selectedBandwidth = it }
                         )
                     }
@@ -324,6 +333,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                 OutlinedTextField(
                     value = maxClients,
                     onValueChange = { maxClients = it.filter { c -> c in '0'..'9' }.take(3) },
+                    enabled = state.canEditWlan,
                     label = { Text("最大连接数") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
@@ -346,7 +356,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Switch(checked = state.wlanReady && apIsolate, onCheckedChange = { apIsolate = it }, enabled = state.canEditWlan)
+                    MiFiSwitch(label = "AP 隔离", checked = state.wlanReady && apIsolate, onCheckedChange = { apIsolate = it }, enabled = state.canEditWlan)
                 }
                 Button(
                     contentPadding = ButtonDefaults.ContentPadding,
@@ -363,7 +373,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                     modifier = Modifier.align(Alignment.End),
                     shapes = ButtonDefaults.shapes(shape = CircleShape)
                 ) {
-                    SavingButtonContent(isSaving = state.isSaving, text = "保存高级设置")
+                    MiFiActionContent(loading = state.isSaving) { Text("保存高级设置") }
                 }
             }
 
@@ -386,7 +396,8 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(
+                    MiFiSwitch(
+                        label = "启用定时关闭",
                         checked = state.wlanReady && autoOffEnabled,
                         enabled = state.canEditWlan,
                         onCheckedChange = {
@@ -405,6 +416,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                         OutlinedTextField(
                             value = autoOffMinutes,
                             onValueChange = { autoOffMinutes = it.filter(Char::isDigit).take(2) },
+                            enabled = state.canEditWlan,
                             label = { Text("关闭前等待时间（分钟）") },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
@@ -421,14 +433,15 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                     modifier = Modifier.align(Alignment.End),
                     shapes = ButtonDefaults.shapes(shape = CircleShape)
                 ) {
-                    SavingButtonContent(isSaving = state.isSaving, text = "保存定时设置")
+                    MiFiActionContent(loading = state.isSaving) { Text("保存定时设置") }
                 }
             }
 
             WpsCard(
                 wpsInfo = state.wpsInfo,
                 wpsPin = wpsPin,
-                isSaving = !state.canUseWps,
+                isSaving = state.isSaving,
+                canStart = state.canUseWps && state.wlanInfo.wlanEnable == "1",
                 canCancel = state.canCancelWps,
                 onPinChange = { wpsPin = it },
                 onStartPushButton = viewModel::startWpsPushButton,
@@ -468,6 +481,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                     TextButton(
                         shapes = ButtonDefaults.shapes(),
                         contentPadding = ButtonDefaults.TextButtonContentPadding,
+                        enabled = state.canEditSecurity,
                         onClick = {
                             showSecurityModeSheet = false
                             selectedMode = option.value
@@ -544,12 +558,16 @@ private fun WpsCard(
     wpsInfo: WpsInfo,
     wpsPin: String,
     isSaving: Boolean,
+    canStart: Boolean,
     canCancel: Boolean,
     onPinChange: (String) -> Unit,
     onStartPushButton: () -> Unit,
     onStartPin: () -> Unit,
     onCancel: () -> Unit
 ) {
+    // Keep cancellation feedback visible until the existing readback confirmation finishes.
+    val pairingAtSubmission = rememberSaveable(isSaving) { wpsInfo.isMatching() }
+    val showPairingControls = wpsInfo.isMatching() || (isSaving && pairingAtSubmission)
     SectionCard {
         CardTitle("WPS")
         KeyValueRow("当前状态", wpsInfo.statusText())
@@ -557,12 +575,14 @@ private fun WpsCard(
         Button(
             contentPadding = ButtonDefaults.ContentPadding,
             onClick = onStartPushButton,
-            enabled = !isSaving && !wpsInfo.isMatching(),
+            enabled = canStart,
             modifier = Modifier.fillMaxWidth(),
             shapes = ButtonDefaults.shapes(shape = CircleShape)
         ) {
-            Crossfade(targetState = wpsInfo.isMatching(), animationSpec = mifiFastEffectsSpec(), label = "wps-pbc") { matching ->
-                Text(if (matching) "正在配对..." else "开始一键配对")
+            MiFiActionContent(loading = isSaving) {
+                Crossfade(targetState = wpsInfo.isMatching(), animationSpec = mifiFastEffectsSpec(), label = "wps-pbc") { matching ->
+                    Text(if (matching) "正在配对..." else "开始一键配对")
+                }
             }
         }
         OutlinedTextField(
@@ -571,6 +591,7 @@ private fun WpsCard(
                 onPinChange(value.filter { it.isDigit() || it == '-' }.take(9))
             },
             label = { Text("WPS PIN") },
+            enabled = canStart,
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             supportingText = { Text("支持 4 位、8 位，或 1234-5678") }
@@ -578,19 +599,21 @@ private fun WpsCard(
         Button(
             contentPadding = ButtonDefaults.ContentPadding,
             onClick = onStartPin,
-            enabled = !isSaving && isValidWpsPin(wpsPin) && !wpsInfo.isMatching(),
+            enabled = canStart && isValidWpsPin(wpsPin),
             modifier = Modifier.fillMaxWidth(),
             shapes = ButtonDefaults.shapes(shape = CircleShape)
         ) {
-            Text("使用 PIN 配对")
+            MiFiActionContent(loading = isSaving) { Text("使用 PIN 配对") }
         }
         AnimatedVisibility(
-            visible = wpsInfo.isMatching(),
+            visible = showPairingControls,
             enter = fadeIn(mifiFastEffectsSpec()) + expandVertically(mifiFastSpatialSpec()),
             exit = fadeOut(mifiFastEffectsSpec()) + shrinkVertically(mifiFastSpatialSpec())
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                if (!isSaving && wpsInfo.isMatching()) {
+                    MiFiLoadingIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
+                }
                 Text(
                     text = "请在设备完成 WPS 配对前保持本页打开。",
                     style = MaterialTheme.typography.bodySmall,
@@ -603,28 +626,9 @@ private fun WpsCard(
                     modifier = Modifier.fillMaxWidth(),
                     shapes = ButtonDefaults.shapes(shape = CircleShape)
                 ) {
-                    Text("取消配对")
+                    MiFiActionContent(loading = isSaving) { Text("取消配对") }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SavingButtonContent(isSaving: Boolean, text: String) {
-    Crossfade(targetState = isSaving, animationSpec = mifiFastEffectsSpec(), label = "wifi-saving-button") { saving ->
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (saving) {
-                CircularProgressIndicator(
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(16.dp),
-                    color = LocalContentColor.current
-                )
-            }
-            Text(if (saving) "保存中..." else text)
         }
     }
 }
@@ -646,23 +650,25 @@ private fun ChannelSelector(
     selectedChannel: String,
     firstChannel: Int,
     lastChannel: Int,
+    enabled: Boolean,
     onChannelSelected: (String) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     val channels = (firstChannel..lastChannel).map { it.toString() }
 
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+    ExposedDropdownMenuBox(expanded = expanded && enabled, onExpandedChange = { expanded = it && enabled }) {
         OutlinedTextField(
             value = "信道 $selectedChannel",
             onValueChange = {},
             readOnly = true,
+            enabled = enabled,
             modifier = Modifier
                 .fillMaxWidth()
-                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = enabled),
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
             shape = MaterialTheme.shapes.large
         )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        ExposedDropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
             channels.forEach { ch ->
                 DropdownMenuItem(
                     text = { Text("信道 $ch") },
@@ -681,25 +687,27 @@ private fun ChannelSelector(
 private fun BandwidthSelector(
     selectedBandwidth: String,
     only20m: Boolean,
+    enabled: Boolean,
     onBandwidthSelected: (String) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     val options = if (only20m) listOf("1" to "20 MHz") else listOf("1" to "20 MHz", "2" to "20/40 MHz")
     val currentLabel = options.firstOrNull { it.first == selectedBandwidth }?.second ?: "20 MHz"
 
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+    ExposedDropdownMenuBox(expanded = expanded && enabled, onExpandedChange = { expanded = it && enabled }) {
         OutlinedTextField(
             value = currentLabel,
             onValueChange = {},
             readOnly = true,
+            enabled = enabled,
             label = { Text("带宽") },
             modifier = Modifier
                 .fillMaxWidth()
-                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
+                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = enabled),
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
             shape = MaterialTheme.shapes.large
         )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        ExposedDropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
             options.forEach { (value, label) ->
                 DropdownMenuItem(
                     text = { Text(label) },

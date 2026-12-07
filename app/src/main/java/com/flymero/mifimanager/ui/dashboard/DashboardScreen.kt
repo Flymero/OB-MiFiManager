@@ -81,7 +81,6 @@ import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
@@ -130,6 +129,7 @@ import com.flymero.mifimanager.data.model.PlanSimCard
 import com.flymero.mifimanager.data.model.StatisticsInfo
 import com.flymero.mifimanager.data.model.StatusInfo
 import com.flymero.mifimanager.ui.components.CardTitle
+import com.flymero.mifimanager.ui.components.MiFiActionSwitch
 import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 import com.flymero.mifimanager.ui.components.KeyValueRow
 import com.flymero.mifimanager.ui.components.SectionCard
@@ -1398,9 +1398,11 @@ private fun NetworkConnectionDashboardCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Switch(
+            MiFiActionSwitch(
+                label = "蜂窝网络",
                 checked = routerReachable && homepage.connectDisconnect == "cellular",
                 onCheckedChange = onToggleCellular,
+                loading = cellularConnecting,
                 enabled = !editMode && !cellularConnecting && routerReachable && homepage.connectDisconnect == "cellular"
             )
         }

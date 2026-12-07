@@ -27,11 +27,10 @@ data class DeviceState(
     val simInfo: SimInfo = SimInfo(),
     val firmwareInfo: FirmwareInfo = FirmwareInfo(),
     val macFiltersInfo: WlanMacFiltersInfo = WlanMacFiltersInfo(),
-    val planEquipment: PlanEquipment? = null,
     val isLoading: Boolean = true,
-    val isPlanLoading: Boolean = false,
     val actionResult: String? = null,
     val isLoggedOut: Boolean = false,
+    val isLoggingOut: Boolean = false,
     val isMacFilterSyncing: Boolean = false,
     val isRefreshing: Boolean = false,
     val routerReachable: Boolean = false,
@@ -45,7 +44,8 @@ data class DeviceState(
     val operationInProgress: Boolean = false,
     val operationPhase: OperationPhase = OperationPhase.Idle,
     val operationMessage: String? = null,
-    val operationAffectsConnection: Boolean = false
+    val operationAffectsConnection: Boolean = false,
+    val operationBlocksPage: Boolean = false
 ) {
     val isReconnecting get() = operationInProgress && operationAffectsConnection
 }
@@ -57,9 +57,10 @@ class DeviceViewModel @Inject constructor(
     private val globalMessageBus: GlobalMessageBus
 ) : ViewModel() {
     private val _state = MutableStateFlow((repository.snapshot<DeviceState>("settings") ?: DeviceState()).copy(
-        isRefreshing = false, operationInProgress = repository.operations.busy,
+        isRefreshing = false, isLoggingOut = false, operationInProgress = repository.operations.busy,
         operationPhase = repository.operations.state.value.phase, operationMessage = repository.operations.state.value.message,
-        operationAffectsConnection = repository.operations.state.value.let { it.owner == "settings" && it.reconnecting }))
+        operationAffectsConnection = repository.operations.state.value.let { it.owner == "settings" && it.reconnecting },
+        operationBlocksPage = repository.operations.state.value.let { it.owner == "settings" && it.blocksPage }))
     val state: StateFlow<DeviceState> = _state
 
     private val dataGeneration = repository.generation
@@ -85,17 +86,14 @@ class DeviceViewModel @Inject constructor(
         }
         viewModelScope.launch { state.collect { saveSnapshot(it.copy(actionResult = null)) } }
         viewModelScope.launch {
-            repository.planState.collect { plan ->
-                _state.value = _state.value.copy(planEquipment = plan.info?.equipment, isPlanLoading = plan.refreshing)
-            }
-        }
-        viewModelScope.launch {
             repository.operations.state.collect { operation ->
                 val updated = if (operation.phase == OperationPhase.Confirmed && operation.owner == "settings")
                     repository.snapshot<DeviceState>("settings") ?: _state.value else _state.value
-                _state.value = updated.copy(actionResult = _state.value.actionResult, operationPhase = operation.phase,
+                _state.value = updated.copy(actionResult = _state.value.actionResult, isLoggingOut = _state.value.isLoggingOut,
+                    operationPhase = operation.phase,
                     operationInProgress = operation.phase == OperationPhase.Pending, operationMessage = operation.message,
-                    operationAffectsConnection = operation.owner == "settings" && operation.reconnecting)
+                    operationAffectsConnection = operation.owner == "settings" && operation.reconnecting,
+                    operationBlocksPage = operation.owner == "settings" && operation.blocksPage)
             }
         }
         viewModelScope.launch {
@@ -105,7 +103,7 @@ class DeviceViewModel @Inject constructor(
     }
 
     fun refresh() {
-        if (_state.value.isRefreshing || _state.value.operationInProgress || _state.value.isLoggedOut) return
+        if (_state.value.isRefreshing || _state.value.operationInProgress || _state.value.isLoggedOut || _state.value.isLoggingOut) return
         _state.value = _state.value.copy(isRefreshing = true)
         viewModelScope.launch {
             try { loadRouter(); repository.operations.recheck() }
@@ -149,21 +147,25 @@ class DeviceViewModel @Inject constructor(
             operationMessage = old.operationMessage,
             operationAffectsConnection = old.operationInProgress && old.operationAffectsConnection,
             isLoading = false,
-            readError = failed.takeIf { it.isNotEmpty() }?.joinToString("、")?.plus("读取失败，对应设置暂不可修改")
+            readError = failed.takeIf { it.isNotEmpty() }?.joinToString("、")?.plus("读取失败，请刷新")
         )
         failed.isEmpty()
     }
 
     private fun saveSnapshot(value: DeviceState = _state.value.copy(actionResult = null)) {
-        if (stateDataVersion == repository.localDataVersion) repository.saveSnapshot("settings", value, dataGeneration)
+        if (stateDataVersion == repository.localDataVersion) {
+            repository.saveSnapshot("settings", value.copy(isLoggingOut = false), dataGeneration)
+        }
     }
 
 
-    private fun beginOperation(label: String, ready: Boolean, affectsConnection: Boolean): Boolean {
-        if (_state.value.operationInProgress || _state.value.isRefreshing || repository.operations.busy) return false
-        if (!ready) { message("相关配置尚未读取成功，请刷新后重试"); return false }
+    private fun beginOperation(label: String, ready: Boolean, affectsConnection: Boolean, blocksPage: Boolean = false): Boolean {
+        if (_state.value.operationInProgress || _state.value.isRefreshing || _state.value.isLoggingOut ||
+            _state.value.isLoggedOut || repository.operations.busy) return false
+        if (!ready) { message("配置未加载，请刷新"); return false }
         mutationToken = repository.claimMutation() ?: return false
-        _state.value = _state.value.copy(operationInProgress = true, operationMessage = "正在$label…", operationAffectsConnection = affectsConnection)
+        _state.value = _state.value.copy(operationInProgress = true, operationMessage = "正在$label…",
+            operationAffectsConnection = affectsConnection, operationBlocksPage = blocksPage)
         return true
     }
 
@@ -197,7 +199,7 @@ class DeviceViewModel @Inject constructor(
 
     fun setNetworkMode(mode: String) {
         val allowed = _state.value.wanInfo.supportedNetworkModes()
-        if (mode !in allowed) { message("设备不支持此网络模式"); return }
+        if (mode !in allowed) { message("不支持此网络模式"); return }
         perform("切换网络模式", _state.value.wanReady,
             write = { repository.setNetworkMode(_state.value.wanInfo, mode) }, verify = {
                 confirm {
@@ -244,11 +246,11 @@ class DeviceViewModel @Inject constructor(
     }
 
     fun restartDevice() {
-        if (!beginOperation("重启设备", _state.value.routerReachable, true)) return
+        if (!beginOperation("重启设备", _state.value.routerReachable, true, blocksPage = true)) return
         val token = mutationToken
         var before = -1L
         var wentOffline = false
-        repository.operations.start("重启设备", timeout = null, owner = "settings", reconnecting = true, submit = {
+        repository.operations.start("重启设备", timeout = null, owner = "settings", reconnecting = true, blocksPage = true, submit = {
             before = repository.getStatusInfo().getOrNull()?.runSeconds?.toLongOrNull() ?: -1L
             val result = repository.restartDevice()
             val accepted = result.getOrNull() == true || isUncertainWriteFailure(result.exceptionOrNull())
@@ -270,21 +272,21 @@ class DeviceViewModel @Inject constructor(
     }
 
     fun restoreFactory() {
-        if (!beginOperation("恢复出厂设置", _state.value.routerReachable, true)) return
+        if (!beginOperation("恢复出厂设置", _state.value.routerReachable, true, blocksPage = true)) return
         val token = mutationToken
-        repository.operations.start("恢复出厂设置", 120_000,
+        var failure: String? = null
+        repository.operations.start("恢复出厂设置", 120_000, owner = "settings", reconnecting = true, blocksPage = true,
             submit = {
                 val result = repository.restoreFactory()
                 if (result.getOrNull() == true || isUncertainWriteFailure(result.exceptionOrNull())) {
-                    globalMessageBus.post("设备正在恢复出厂设置，请重新连接 WiFi 并登录")
+                    globalMessageBus.post("请重连 WiFi 后登录")
                     _state.value = _state.value.copy(isLoggedOut = true)
                     repository.endSession()
-                }
+                } else failure = operationFailureMessage(result.exceptionOrNull(), "恢复出厂设置")
                 false
             }, verify = { false }, onResult = { _, text ->
                 repository.releaseMutation(token)
-                message(text)
-                globalMessageBus.post(text)
+                globalMessageBus.post(failure ?: text)
             })
     }
 
@@ -296,7 +298,7 @@ class DeviceViewModel @Inject constructor(
         repository.operations.start("修改管理密码", 15_000, submit = {
                 val result = repository.changePassword(newPassword)
                 if (result.getOrNull()?.isSuccess == true) {
-                    globalMessageBus.post("密码修改请求已接受，请使用新密码重新登录确认")
+                    globalMessageBus.post("请用新密码登录")
                     _state.value = _state.value.copy(isLoggedOut = true)
                     repository.endSession()
                 } else failure = operationFailureMessage(result.exceptionOrNull(), "修改密码")
@@ -348,8 +350,8 @@ class DeviceViewModel @Inject constructor(
         val current = _state.value.macFiltersInfo
         val normalized = RouterValidation.normalizeMac(mac)
         if (!RouterValidation.isMac(mac)) { message("MAC 地址无效"); return }
-        if (current.normalizedCurrentDeviceMac().isBlank()) { message("无法识别当前设备，请刷新后重试"); return }
-        if (normalized == current.normalizedCurrentDeviceMac()) { message("不能将当前设备加入黑名单"); return }
+        if (current.normalizedCurrentDeviceMac().isBlank()) { message("设备身份未知，请刷新"); return }
+        if (normalized == current.normalizedCurrentDeviceMac()) { message("不能屏蔽当前设备"); return }
         perform("添加 MAC 黑名单", canEditBlacklist(),
             write = { repository.addMacToBlacklist(current, normalized) },
             verify = { confirmMac { info -> info.isBlacklistMode() && info.denyList.any { RouterValidation.normalizeMac(it.mac) == normalized } } })
@@ -404,10 +406,18 @@ class DeviceViewModel @Inject constructor(
         })
 
     fun logout() {
+        val current = _state.value
+        if (current.isLoggingOut || current.isLoggedOut || current.operationInProgress || current.isRefreshing ||
+            repository.operations.busy || repository.mutationBusy) return
+        _state.value = current.copy(isLoggingOut = true)
         viewModelScope.launch {
-            repository.logout()
-            if (!dataStore.shouldRemember()) dataStore.clearLoginCredentials()
-            _state.value = _state.value.copy(isLoggedOut = true)
+            try {
+                repository.logout()
+                if (!dataStore.shouldRemember()) dataStore.clearLoginCredentials()
+                _state.value = _state.value.copy(isLoggedOut = true)
+            } finally {
+                _state.value = _state.value.copy(isLoggingOut = false)
+            }
         }
     }
 

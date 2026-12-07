@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PhoneAndroid
@@ -31,11 +32,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,104 +55,117 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
 import com.flymero.mifimanager.ui.theme.mifiFastSpatialSpec
 import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
+import com.flymero.mifimanager.ui.components.MiFiActionContent
+import com.flymero.mifimanager.ui.components.LocalAppToast
 
 @Composable
-fun InternetAuthScreen(viewModel: InternetAuthViewModel = hiltViewModel()) {
+fun InternetAuthScreen(
+    onNavigateBack: () -> Unit,
+    viewModel: InternetAuthViewModel = hiltViewModel()
+) {
     val state by viewModel.state.collectAsState()
-    val snackbarHostState = remember { SnackbarHostState() }
+    val appToast = LocalAppToast.current
 
     LaunchedEffect(state.actionResult) {
         state.actionResult?.let {
-            snackbarHostState.showSnackbar(it)
+            appToast.show(it)
             viewModel.clearResult()
         }
     }
 
-    if (state.isLoading) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) { MiFiLoadingIndicator() }
-        return
-    }
-
-
-
-    ExpressiveRefreshBox(refreshing = state.isRefreshing, onRefresh = viewModel::refresh,
-        enabled = !state.smsSent && !state.isSendingSms && !state.isVerifyingCode) {
     Column(modifier = Modifier.fillMaxSize()) {
-        Column(
+        Row(
             modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            IconButton(
+                onClick = onNavigateBack,
+                shapes = IconButtonDefaults.shapes()
             ) {
-                Text(
-                    text = "上网认证",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.SemiBold
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "返回设备页"
                 )
             }
-
             Text(
-                text = "通过短信验证码认证设备上网权限",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = "上网认证",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.SemiBold
             )
+        }
 
-            if (state.terminals.isEmpty()) {
+        if (state.isLoading) {
+            Column(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) { MiFiLoadingIndicator() }
+        } else {
+            ExpressiveRefreshBox(
+                refreshing = state.isRefreshing,
+                onRefresh = viewModel::refresh,
+                modifier = Modifier.weight(1f),
+                enabled = !state.smsSent && !state.isSendingSms && !state.isVerifyingCode
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(vertical = 32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (state.ready) Icon(
-                        Icons.Default.Check,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
                     Text(
-                        text = if (state.ready) "暂无需要认证的设备" else "--",
-                        style = MaterialTheme.typography.bodyLarge,
+                        text = "通过短信验证码认证设备上网权限",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-            } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(state.terminals, key = { it.terminalMac }) { terminal ->
-                        AuthTerminalCard(
-                            terminal = terminal,
-                            enabled = state.ready && !state.isRefreshing,
-                            isVerifying = state.verifyingMac == terminal.terminalMac,
-                            smsSent = state.smsSent && state.verifyingMac == terminal.terminalMac,
-                            isSendingSms = state.isSendingSms && state.verifyingMac == terminal.terminalMac,
-                            isVerifyingCode = state.isVerifyingCode && state.verifyingMac == terminal.terminalMac,
-                            onSendSms = { phoneNum ->
-                                viewModel.sendSms(phoneNum, terminal.terminalMac)
-                            },
-                            onVerify = { code ->
-                                viewModel.verifyCode(terminal.terminalMac, code)
-                            },
-                            onCancel = { viewModel.cancelVerify() }
-                        )
+
+                    if (state.terminals.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(vertical = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (state.ready) Icon(
+                                Icons.Default.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = if (state.ready) "暂无需要认证的设备" else "--",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(state.terminals, key = { it.terminalMac }) { terminal ->
+                                AuthTerminalCard(
+                                    terminal = terminal,
+                                    enabled = state.ready && !state.isRefreshing,
+                                    isVerifying = state.verifyingMac == terminal.terminalMac,
+                                    smsSent = state.smsSent && state.verifyingMac == terminal.terminalMac,
+                                    isSendingSms = state.isSendingSms && state.verifyingMac == terminal.terminalMac,
+                                    isVerifyingCode = state.isVerifyingCode && state.verifyingMac == terminal.terminalMac,
+                                    onSendSms = { phoneNum ->
+                                        viewModel.sendSms(phoneNum, terminal.terminalMac)
+                                    },
+                                    onVerify = { code ->
+                                        viewModel.verifyCode(terminal.terminalMac, code)
+                                    },
+                                    onCancel = { viewModel.cancelVerify() }
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-        )
-    }
     }
 }
 
@@ -292,7 +306,7 @@ private fun AuthTerminalCard(
                                     enabled = enabled && !isSendingSms && phoneNum.trim().length >= 11,
                                     shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
                                 ) {
-                                    Text(if (isSendingSms) "正在发送…" else "发送验证码")
+                                    MiFiActionContent(loading = isSendingSms) { Text("发送验证码") }
                                 }
                                 if (isVerifying) {
                                     TextButton(
@@ -330,7 +344,9 @@ private fun AuthTerminalCard(
                                         modifier = Modifier.weight(1f),
                                         enabled = enabled && !isVerifyingCode && verifyCode.isNotBlank(),
                                         shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
-                                    ) { Text(if (isVerifyingCode) "正在验证…" else "验证") }
+                                    ) {
+                                        MiFiActionContent(loading = isVerifyingCode) { Text("验证") }
+                                    }
                                 }
                             }
                         }

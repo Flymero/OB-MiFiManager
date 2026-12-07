@@ -14,25 +14,18 @@ import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Settings
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -47,6 +40,9 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.flymero.mifimanager.ui.auth.InternetAuthScreen
 import com.flymero.mifimanager.ui.GlobalMessageBus
+import com.flymero.mifimanager.ui.components.LocalAppToast
+import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
+import com.flymero.mifimanager.ui.components.rememberAppToast
 import com.flymero.mifimanager.ui.dashboard.DashboardScreen
 import com.flymero.mifimanager.ui.device.DeviceScreen
 import com.flymero.mifimanager.ui.devices.DevicesScreen
@@ -56,7 +52,6 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
-import kotlinx.coroutines.launch
 
 sealed class Screen(val route: String, val title: String, val icon: ImageVector) {
     data object Dashboard : Screen("dashboard", "仪表盘", Icons.Default.Dashboard)
@@ -71,8 +66,6 @@ val bottomNavItems = listOf(
     Screen.Devices,
     Screen.Device
 )
-
-val LocalGlobalSnackbar = compositionLocalOf<SnackbarHostState> { error("No SnackbarHostState provided") }
 
 private const val AUTH_ROUTE = "auth"
 private const val AUTH_TRANSITION_MS = 280
@@ -110,23 +103,21 @@ fun MiFiNavHost() {
     }
     val showBottomBar = authenticated && currentBaseRoute != null && !isLoginRoute
 
-    val globalSnackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
+    val appToast = rememberAppToast()
     val globalMessageBus = remember {
         EntryPointAccessors.fromApplication(context.applicationContext, GlobalMessageBusEntryPoint::class.java)
             .globalMessageBus()
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(globalMessageBus, appToast) {
         globalMessageBus.messages.collect { message ->
-            scope.launch { globalSnackbarHostState.showSnackbar(message) }
+            appToast.show(message)
         }
     }
 
-    CompositionLocalProvider(LocalGlobalSnackbar provides globalSnackbarHostState) {
+    CompositionLocalProvider(LocalAppToast provides appToast) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
-            snackbarHost = { SnackbarHost(hostState = globalSnackbarHostState) },
             bottomBar = {
             if (showBottomBar) {
                 NavigationBar(
@@ -249,7 +240,15 @@ fun MiFiNavHost() {
             composable("devices") {
                 if (authenticated) DevicesScreen(onNavigateToAuth = { navController.navigate(AUTH_ROUTE) }) else SessionLoading()
             }
-            composable(AUTH_ROUTE) { if (authenticated) InternetAuthScreen() else SessionLoading() }
+            composable(AUTH_ROUTE) {
+                if (authenticated) InternetAuthScreen(
+                    onNavigateBack = {
+                        if (navController.currentDestination?.route == AUTH_ROUTE) {
+                            navController.popBackStack()
+                        }
+                    }
+                ) else SessionLoading()
+            }
             composable("device") {
                 if (authenticated) DeviceScreen(
                     onLogout = {
@@ -266,5 +265,5 @@ fun MiFiNavHost() {
 
 @Composable
 private fun SessionLoading() {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { MiFiLoadingIndicator() }
 }

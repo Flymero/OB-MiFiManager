@@ -82,8 +82,8 @@ suspend inline fun <T> routerCall(block: () -> T): Result<T> = try {
 
 fun operationFailureMessage(error: Throwable?, action: String): String = when (error) {
     is RouterAuthenticationException -> error.message.orEmpty()
-    is IllegalArgumentException, is IllegalStateException -> error.message ?: "$action 失败"
-    is ConnectException, is UnknownHostException, is NoRouteToHostException -> "$action 失败：无法连接路由器"
-    is IOException -> "$action 结果待确认，请恢复连接后刷新状态"
-    else -> "$action 失败"
+    is IllegalArgumentException, is IllegalStateException -> error.message ?: "${action}失败"
+    is ConnectException, is UnknownHostException, is NoRouteToHostException -> "无法连接路由器"
+    is IOException -> "${action}结果未知，请刷新查看"
+    else -> "${action}失败"
 }

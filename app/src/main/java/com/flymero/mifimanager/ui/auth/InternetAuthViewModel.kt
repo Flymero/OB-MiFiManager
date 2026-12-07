@@ -2,9 +2,16 @@ package com.flymero.mifimanager.ui.auth
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.flymero.mifimanager.data.api.RouterAuthenticationException
+import com.flymero.mifimanager.data.model.SmsAuthResult
 import com.flymero.mifimanager.data.model.SmsAuthTerminal
 import com.flymero.mifimanager.data.repository.MiFiRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -76,7 +83,7 @@ class InternetAuthViewModel @Inject constructor(
                 _state.value = _state.value.copy(
                     isLoading = false,
                     terminals = emptyList(), ready = false,
-                    error = "上网认证功能不可用"
+                    error = "上网认证不可用"
                 )
             }
           } finally { _state.value = _state.value.copy(isRefreshing = false) }
@@ -105,7 +112,7 @@ class InternetAuthViewModel @Inject constructor(
                     _state.value = _state.value.copy(smsSent = true, actionResult = "验证码已发送")
                 } else {
                     _state.value = _state.value.copy(
-                        actionResult = result.getOrNull()?.message?.ifBlank { "发送失败" } ?: "发送失败"
+                        actionResult = smsFailureMessage(result, "发送失败")
                     )
                 }
             } finally {
@@ -133,13 +140,13 @@ class InternetAuthViewModel @Inject constructor(
                         verifyingMac = null,
                         verifyingPhone = "",
                         isVerifyingCode = false,
-                        actionResult = result.getOrNull()?.message?.ifBlank { "认证成功" } ?: "认证成功"
+                        actionResult = "认证成功"
                     )
                     delay(1500)
                     if (acceptResult(version)) refresh()
                 } else {
                     _state.value = _state.value.copy(
-                        actionResult = result.getOrNull()?.message?.ifBlank { "验证失败" } ?: "验证失败"
+                        actionResult = smsFailureMessage(result, "验证失败")
                     )
                 }
             } finally {
@@ -150,6 +157,26 @@ class InternetAuthViewModel @Inject constructor(
 
     fun clearResult() {
         _state.value = _state.value.copy(actionResult = null)
+    }
+
+    private fun smsFailureMessage(result: Result<SmsAuthResult>, fallback: String): String {
+        when (result.exceptionOrNull()) {
+            is RouterAuthenticationException -> return "登录失效，请重新登录"
+            is SocketTimeoutException -> return "连接超时，请重试"
+            is ConnectException, is UnknownHostException, is NoRouteToHostException -> return "无法连接，请检查 WiFi"
+            is IOException -> return "连接中断，请重试"
+        }
+        val detail = result.getOrNull()?.message.orEmpty()
+        fun containsAny(vararg reasons: String) = reasons.any { detail.contains(it, ignoreCase = true) }
+        return when {
+            containsAny("频繁", "too many", "rate limit") -> "操作频繁，请稍后"
+            containsAny("验证码过期", "验证码已过期", "验证码失效", "code expired", "expired code") -> "验证码已过期，请重发"
+            containsAny("验证码错误", "验证码不正确", "验证码无效", "incorrect code", "invalid code", "code mismatch") -> "验证码错误，请重输"
+            containsAny("手机号错误", "手机号无效", "手机号码错误", "手机号码无效", "invalid phone") -> "手机号无效"
+            containsAny("余额不足", "欠费", "insufficient balance") -> "余额不足，请充值"
+            containsAny("超时", "timeout", "timed out") -> "连接超时，请重试"
+            else -> fallback
+        }
     }
 
     fun cancelVerify() {
@@ -174,6 +201,6 @@ class InternetAuthViewModel @Inject constructor(
     private fun invalidateSession() {
         cancelVerify()
         _state.value = _state.value.copy(terminals = emptyList(), ready = false, isLoading = false,
-            error = "登录已失效，请重新登录")
+            error = "登录失效，请重新登录")
     }
 }

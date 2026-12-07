@@ -809,7 +809,7 @@ class MiFiRepository @Inject constructor(
             val provider = getCachedPlanProvider(rechargeNo)
             if (provider == null) {
                 return@withContext Result.success(
-                    OrderListResponse(code = 0, msg = "套餐服务尚未确认，请在首页下拉刷新")
+                    OrderListResponse(code = 0, msg = "请先刷新首页套餐")
                 )
             }
             Result.success(requestOrderList(provider, rechargeNo))

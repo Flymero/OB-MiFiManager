@@ -157,11 +157,11 @@ class LoginRegressionTest {
 
     @Test fun viewModelDisplaysDistinctFailureMessagesAndKeepsTheDraft() = runTest(dispatcher) {
         val cases = listOf<Pair<(Request) -> Response, String>>(
-            ({ _: Request -> throw ConnectException("offline") }) to "无法连接路由器，请确认已连接随身 WiFi",
-            ({ _: Request -> throw SocketTimeoutException("timeout") }) to "连接路由器超时，请稍后重试",
+            ({ _: Request -> throw ConnectException("offline") }) to "无法连接，请检查 WiFi",
+            ({ _: Request -> throw SocketTimeoutException("timeout") }) to "连接超时，请重试",
             ({ request: Request -> if (request.url.queryParameter("Action") == null) successfulLogin(request)
-                else response(request, "UNAUTHORIZED", code = 403) }) to "账号或密码错误，请重新输入",
-            ({ request: Request -> response(request, "Unexpected page") }) to "路由器登录响应异常，请重试"
+                else response(request, "UNAUTHORIZED", code = 403) }) to "账号或密码错误",
+            ({ request: Request -> response(request, "Unexpected page") }) to "登录异常，请重试"
         )
         cases.forEach { (reply, expectedMessage) ->
             transport = reply
@@ -345,7 +345,7 @@ class LoginRegressionTest {
         assertFalse(data.hasSavedCredentials())
         assertFalse(data.canAutoLogin())
         assertEquals("synthetic-card", data.getSavedRechargeNo())
-        assertEquals(listOf("已登录，但无法安全保存密码，下次需手动登录"), notifications)
+        assertEquals(listOf("密码未保存，下次请手动登录"), notifications)
     }
 
     private class MemoryPreferences {

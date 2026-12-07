@@ -32,11 +32,9 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -60,6 +58,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.flymero.mifimanager.ui.components.MiFiActionContent
 import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
 import com.flymero.mifimanager.ui.theme.mifiFastSpatialSpec
 import com.flymero.mifimanager.ui.theme.LocalThemeControl
@@ -260,15 +259,8 @@ fun LoginScreen(
                     shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large),
                     enabled = canSubmit
                 ) {
-                    Crossfade(targetState = state.isLoading, animationSpec = mifiFastEffectsSpec(), label = "login-button") { loading ->
-                        if (loading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(24.dp),
-                                color = LocalContentColor.current
-                            )
-                        } else {
-                            Text("登录", style = MaterialTheme.typography.titleMedium)
-                        }
+                    MiFiActionContent(loading = state.isLoading) {
+                        Text("登录", style = MaterialTheme.typography.titleMedium)
                     }
                 }
             }

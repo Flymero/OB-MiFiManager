@@ -16,7 +16,8 @@ data class OperationStatus(
     val phase: OperationPhase = OperationPhase.Idle,
     val message: String? = null,
     val owner: String? = null,
-    val reconnecting: Boolean = false
+    val reconnecting: Boolean = false,
+    val blocksPage: Boolean = false
 )
 
 /** Session-owned writes run once. Confirmation reads pause in the background. */
@@ -36,12 +37,13 @@ class OperationTracker(private val scope: CoroutineScope, private val foreground
     fun start(label: String, timeout: Long?, submit: suspend () -> Boolean, verify: suspend () -> Boolean,
               owner: String? = null, reconnecting: Boolean = false,
               verifyImmediately: Boolean = false, verificationIntervalMillis: Long? = null,
+              blocksPage: Boolean = false,
               onResult: (Boolean, String) -> Unit = { _, _ -> }) {
         if (busy) return
         val token = ++generation
         task?.cancel()
         verifyPending = verify
-        mutable.value = OperationStatus(OperationPhase.Pending, "正在$label…", owner, reconnecting)
+        mutable.value = OperationStatus(OperationPhase.Pending, "正在$label…", owner, reconnecting, blocksPage)
         val deadline = timeout?.let { clock() + it }
         task = scope.launch {
             var submitted = false
@@ -68,9 +70,9 @@ class OperationTracker(private val scope: CoroutineScope, private val foreground
                 // Settings recovery has no overall deadline; each HTTP request still times out.
                 val confirmed = if (timeout == null) run() else withTimeoutOrNull(timeout) { run() } == true
                 val message = when {
-                    confirmed -> "$label 已确认生效"
-                    submitted -> "$label 结果尚未确认，请恢复连接后下拉检查"
-                    else -> "$label 未完成，请下拉检查"
+                    confirmed -> "${label}成功"
+                    submitted -> "${label}结果未知，请刷新查看"
+                    else -> "${label}失败"
                 }
                 if (token == generation) {
                     onResult(confirmed, message)
@@ -78,7 +80,7 @@ class OperationTracker(private val scope: CoroutineScope, private val foreground
                 }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
-                val message = "$label 结果异常，请恢复连接后下拉检查"
+                val message = "${label}异常，请刷新查看"
                 if (token == generation) {
                     onResult(false, message)
                     if (token == generation) finish(false, message)
@@ -95,13 +97,13 @@ class OperationTracker(private val scope: CoroutineScope, private val foreground
         val confirmed = try {
             withTimeoutOrNull(15_000) { foreground.first { it }; verify() } == true
         } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
-        if (confirmed && token == generation) finish(true, "操作结果已确认")
+        if (confirmed && token == generation) finish(true, "操作成功")
     }
 
     private fun finish(confirmed: Boolean, message: String) {
         mutable.value = mutable.value.copy(
             phase = if (confirmed) OperationPhase.Confirmed else OperationPhase.Failed,
-            message = message, reconnecting = false
+            message = message, reconnecting = false, blocksPage = false
         )
         if (confirmed) verifyPending = null
     }

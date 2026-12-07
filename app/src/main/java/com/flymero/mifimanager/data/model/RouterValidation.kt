@@ -27,31 +27,32 @@ object RouterValidation {
 
     fun staticIpError(info: DhcpInfo, mac: String, address: String): String? {
         if (!isMac(mac)) return "请输入有效的 MAC 地址"
-        val ip = ipv4(address) ?: return "请输入完整、有效的 IPv4 地址"
+        val ip = ipv4(address) ?: return "请输入有效的 IPv4 地址"
         val lan = ipv4(info.ip) ?: return "请先刷新 DHCP 配置"
         val mask = ipv4(info.mask) ?: return "请先刷新子网掩码"
         val start = ipv4(info.start) ?: return "请先刷新地址池"
         val end = ipv4(info.end) ?: return "请先刷新地址池"
         val hostMask = mask xor 0xffffffffL
-        if (mask == 0L || (hostMask and (hostMask + 1)) != 0L || start > end) return "路由器 DHCP 配置无效，请先检查"
-        if (ip == lan) return "不能使用路由器自身的 IP 地址"
-        if ((ip and mask) != (lan and mask)) return "IP 地址必须与路由器处于同一子网"
+        if (mask == 0L || (hostMask and (hostMask + 1)) != 0L || start > end) return "DHCP 配置无效"
+        if (ip == lan) return "不能使用路由器的 IP"
+        if ((ip and mask) != (lan and mask)) return "IP 须与路由器在同一子网"
         if ((ip and hostMask) == 0L || (ip and hostMask) == hostMask) return "不能使用网络地址或广播地址"
-        if (ip !in start..end) return "IP 地址必须位于 ${info.start}–${info.end} 地址池内"
+        if (ip !in start..end) return "IP 须在 ${info.start}–${info.end} 内"
         if (info.fixedIpList.any { normalizeMac(it.mac) == normalizeMac(mac) || ipv4(it.ip) == ip }) return "该 MAC 或 IP 已有绑定"
         return null
     }
 
     fun maxClientsError(info: WlanInfo, value: String): String? {
-        val limit = info.maxClientsLimit() ?: return "未能读取设备连接数上限，请刷新后重试"
+        val limit = info.maxClientsLimit() ?: return "连接数上限未知，请刷新"
         val count = value.toIntOrNull()
         return if (count == null || count !in 1..limit) "最大连接数须为 1–$limit" else null
     }
 
     fun wifiSecurityError(current: WlanSecurityInfo, ssid: String, password: String, mode: String): String? {
         if (ssid.trim().isEmpty()) return "WiFi 名称不能为空"
-        if (ssid.toByteArray(Charsets.UTF_8).size > 32 || ssid.any { it.isISOControl() }) return "WiFi 名称须在 32 字节以内，且不能含控制字符"
-        if (ssid != current.decodedSsid() && ssid.any { it.code > 127 || it in ",\";\\'<>?^" }) return "此设备的新 WiFi 名称仅支持英文、数字和部分符号，请避开逗号、引号、分号等字符"
+        if (ssid.toByteArray(Charsets.UTF_8).size > 32) return "WiFi 名称不能超过 32 字节"
+        if (ssid.any { it.isISOControl() }) return "WiFi 名称含无效字符"
+        if (ssid != current.decodedSsid() && ssid.any { it.code > 127 || it in ",\";\\'<>?^" }) return "请使用英文、数字或常用符号命名"
         val supported = when (mode) {
             "None" -> true
             "Mixed" -> current.mixed != null
@@ -63,11 +64,11 @@ object RouterValidation {
             "WAPI-PSK" -> current.wapiPsk != null
             else -> false
         }
-        if (!supported) return "设备不支持此加密方式，或尚未读取安全配置"
+        if (!supported) return "此加密方式不可用，请刷新"
         if (mode == "None") return null
         // Preserve an existing key even when older firmware used different validation rules.
         if (mode == current.mode && password == current.currentKey() && password.isNotEmpty()) return null
-        if (mode == "WEP" || mode == "WAPI-PSK") return "请在路由器管理页修改此加密方式的密码"
+        if (mode == "WEP" || mode == "WAPI-PSK") return "请在路由器后台修改此密码"
         if (!password.matches(Regex("[a-zA-Z0-9!@#%*&]{8,32}"))) return "密码须为 8–32 位，仅支持字母、数字及 !@#%*&"
         return null
     }

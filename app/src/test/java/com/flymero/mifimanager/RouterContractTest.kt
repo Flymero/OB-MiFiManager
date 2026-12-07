@@ -131,8 +131,8 @@ class RouterContractTest {
     }
 
     @Test fun connectionErrorsDoNotClaimSuccess() {
-        assertTrue(operationFailureMessage(ConnectException(), "重启").contains("失败"))
-        assertTrue(operationFailureMessage(IOException(), "重启").contains("待确认"))
+        assertEquals("无法连接路由器", operationFailureMessage(ConnectException(), "重启"))
+        assertEquals("重启结果未知，请刷新查看", operationFailureMessage(IOException(), "重启"))
     }
 
     @Test fun cancellationIsNotSwallowed() = runTest {

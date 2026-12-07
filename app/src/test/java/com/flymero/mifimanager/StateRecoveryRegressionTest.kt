@@ -24,6 +24,7 @@ import kotlin.coroutines.Continuation
 import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -159,6 +160,7 @@ class StateRecoveryRegressionTest {
         assertEquals(OperationPhase.Confirmed, repository.operations.state.value.phase)
         assertFalse(repository.mutationBusy)
         assertFalse(replacement.state.value.isSaving)
+        assertEquals("WiFi已关闭", replacement.state.value.saveResult)
         assertEquals("0", replacement.state.value.wlanInfo.wlanEnable)
         assertEquals("0", repository.snapshot<WifiState>("wifi")?.wlanInfo?.wlanEnable)
     }
@@ -170,10 +172,45 @@ class StateRecoveryRegressionTest {
         advanceTimeBy(90_001); runCurrent()
         val replacement = retain(WifiViewModel(repository)); runCurrent()
         assertEquals(OperationPhase.Failed, repository.operations.state.value.phase)
-        assertTrue(replacement.state.value.saveResult!!.contains("待确认"))
+        assertEquals("结果未知，请刷新查看", replacement.state.value.saveResult)
         assertFalse(replacement.state.value.isSaving)
         assertFalse(repository.mutationBusy)
         assertEquals(1, calls.count { it == "setWlan" })
+        replacement.clearResult()
+        store.clear()
+        val revisited = retain(WifiViewModel(repository)); runCurrent()
+        assertNull(revisited.state.value.saveResult)
+    }
+
+    @Test fun wifiResultIsPublishedOnceWhenTheUiImmediatelyConsumesIt() = runTest(dispatcher) {
+        val vm = retain(WifiViewModel(repository)); runCurrent()
+        val shown = mutableListOf<String>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.state.collect { state -> state.saveResult?.let { shown += it; vm.clearResult() } }
+        }
+        replies["getWlanInfo"] = { WlanInfo(wlanEnable = "0") }
+        vm.setWifiEnabled(false); runCurrent()
+        advanceTimeBy(2_001); runCurrent()
+        assertEquals(listOf("WiFi已关闭"), shown)
+        assertNull(vm.state.value.saveResult)
+        store.clear()
+        val replacement = retain(WifiViewModel(repository)); runCurrent()
+        assertNull(replacement.state.value.saveResult)
+        assertEquals(1, calls.count { it == "setWlan" })
+    }
+
+    @Test fun wifiResultCompletedOffPageIsShownOnReturnOnlyUntilConsumed() = runTest(dispatcher) {
+        val first = retain(WifiViewModel(repository)); runCurrent()
+        first.setWifiEnabled(false); runCurrent()
+        store.clear()
+        replies["getWlanInfo"] = { WlanInfo(wlanEnable = "0") }
+        advanceTimeBy(4_001); runCurrent()
+        val replacement = retain(WifiViewModel(repository)); runCurrent()
+        assertEquals("WiFi已关闭", replacement.state.value.saveResult)
+        replacement.clearResult()
+        store.clear()
+        val revisited = retain(WifiViewModel(repository)); runCurrent()
+        assertNull(revisited.state.value.saveResult)
     }
 
     @Test fun wifiTimeoutDoesNotRepopulateAnInvalidatedSnapshotFromDisposedPage() = runTest(dispatcher) {

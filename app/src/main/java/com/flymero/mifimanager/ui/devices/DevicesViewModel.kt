@@ -168,8 +168,8 @@ class DevicesViewModel @Inject constructor(
             }, onResult = { confirmed, text ->
                 repository.releaseMutation(token)
                 if (session == repository.generation) globalMessageBus.post(when {
-                    confirmed -> "$label 已确认生效"
-                    accepted -> "$label 结果待确认，请恢复连接后下拉检查"
+                    confirmed -> if (blocked) "设备已屏蔽" else "已解除屏蔽"
+                    accepted -> "${label}结果未知，请刷新查看"
                     else -> failure ?: text
                 })
             })
@@ -180,7 +180,7 @@ class DevicesViewModel @Inject constructor(
         val current = _state.value
         if (current.isActing || reading || repository.mutationBusy) return false
         if (!current.devicesReady || !current.macFiltersReady || current.macFiltersInfo.normalizedCurrentDeviceMac().isBlank()) {
-            globalMessageBus.post("设备身份尚未确认，请下拉后重试")
+            globalMessageBus.post("无法识别设备，请刷新")
             return false
         }
         return true

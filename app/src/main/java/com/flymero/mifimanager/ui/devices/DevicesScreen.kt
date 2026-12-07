@@ -322,7 +322,8 @@ private fun ClientDeviceItem(
     onOpenDetails: () -> Unit
 ) {
     val state by viewModel.state.collectAsState()
-    val canAct = state.devicesReady && state.macFiltersReady && !state.isActing && !state.isRefreshing
+    val canAct = state.devicesReady && state.macFiltersReady && currentDeviceMac.isNotBlank() &&
+        !state.isActing && !state.isRefreshing
     val isCurrentDevice = currentDeviceMac.isNotBlank() && device.mac.trim().replace('-', ':').uppercase() == currentDeviceMac
     DeviceListItem(
         name = device.decodedName(),
@@ -340,13 +341,16 @@ private fun ClientDeviceItem(
                 Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
             }))
             if (isBlocked) {
-                add(DeviceMenuItem("解除屏蔽", { viewModel.unblockDevice(device.mac) }, enabled = canAct))
+                add(DeviceMenuItem("解除屏蔽", { viewModel.unblockDevice(device.mac) },
+                    enabled = canAct, loading = state.isActing, dismissOnClick = false))
             } else {
                 add(
                     DeviceMenuItem(
                         label = "屏蔽设备",
                         onClick = { viewModel.blockDevice(device.mac) },
-                        enabled = !isCurrentDevice && currentDeviceMac.isNotBlank() && canAct
+                        enabled = !isCurrentDevice && canAct,
+                        loading = state.isActing,
+                        dismissOnClick = false
                     )
                 )
             }

@@ -77,7 +77,7 @@ class LoginViewModel @Inject constructor(
                         dataStore.saveRechargeNo(rechargeNo)
                         if (remember) {
                             if (!dataStore.saveCredentials(username.trim(), password, rechargeNo)) {
-                                messages.post("已登录，但无法安全保存密码，下次需手动登录")
+                                messages.post("密码未保存，下次请手动登录")
                             }
                         } else {
                             dataStore.clearLoginCredentials()
@@ -87,11 +87,11 @@ class LoginViewModel @Inject constructor(
                     else -> _state.update { it.copy(
                         isLoading = false, isSuccess = false,
                         error = when (result) {
-                            LoginResult.InvalidCredentials -> "账号或密码错误，请重新输入"
-                            LoginResult.Unreachable -> "无法连接路由器，请确认已连接随身 WiFi"
-                            LoginResult.Timeout -> "连接路由器超时，请稍后重试"
-                            LoginResult.InvalidResponse -> "路由器登录响应异常，请重试"
-                            LoginResult.Busy -> "登录状态正在更新，请稍后重试"
+                            LoginResult.InvalidCredentials -> "账号或密码错误"
+                            LoginResult.Unreachable -> "无法连接，请检查 WiFi"
+                            LoginResult.Timeout -> "连接超时，请重试"
+                            LoginResult.InvalidResponse -> "登录异常，请重试"
+                            LoginResult.Busy -> "正在登录，请稍后"
                             LoginResult.Success -> null
                         }
                     ) }

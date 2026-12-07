@@ -64,6 +64,8 @@ dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
     implementation(composeBom)
     implementation("androidx.compose.material3:material3")
+    // HCT palettes without changing the Compose BOM or Kotlin compiler version.
+    implementation("com.materialkolor:material-color-utilities:4.0.0")
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")

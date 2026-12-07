@@ -144,7 +144,6 @@ import com.flymero.mifimanager.ui.theme.SignalFair
 import com.flymero.mifimanager.ui.theme.SignalGood
 import com.flymero.mifimanager.ui.theme.SignalPoor
 import com.flymero.mifimanager.ui.theme.SpeedDownload
-import com.flymero.mifimanager.ui.theme.SpeedUpload
 import com.flymero.mifimanager.ui.theme.Success
 import com.flymero.mifimanager.ui.theme.Warning
 import com.flymero.mifimanager.ui.theme.mifiDefaultSpatialSpec
@@ -1054,7 +1053,7 @@ private fun DeviceStatusDashboardCard(
                     pressFeedbackEnabled = !editMode,
                     primary = status.formattedSpeed(status.txSpeed),
                     icon = Icons.Default.ArrowUpward,
-                    accentColor = SpeedUpload,
+                    accentColor = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -1097,6 +1096,7 @@ private fun NetworkSpeedDashboardCard(
                 title = "上传",
                 pressFeedbackEnabled = !editMode,
                 value = status.formattedSpeed(status.txSpeed),
+                valueColor = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -1115,7 +1115,7 @@ private fun SpeedLineChart(
         return
     }
     val downloadColor = SpeedDownload
-    val uploadColor = SpeedUpload
+    val uploadColor = MaterialTheme.colorScheme.primary
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
     val baselineColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
     val displaySamples = remember(samples) {
@@ -1556,7 +1556,8 @@ private fun DashboardStatCard(
     title: String,
     value: String,
     pressFeedbackEnabled: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface
 ) {
     Surface(
         modifier = modifier.cardPressFeedback(
@@ -1580,7 +1581,7 @@ private fun DashboardStatCard(
                 text = value,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = valueColor
             )
         }
     }

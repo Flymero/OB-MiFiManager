@@ -46,7 +46,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.flymero.mifimanager.ui.theme.AppColors
 import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
 import com.flymero.mifimanager.ui.theme.mifiFastSpatialSpec
 
@@ -320,22 +319,33 @@ fun DeviceListItem(
         animationSpec = mifiFastEffectsSpec(),
         label = "device-item-border"
     )
+    val contentColor by animateColorAsState(
+        targetValue = if (isBlocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+        animationSpec = mifiFastEffectsSpec(),
+        label = "device-item-content"
+    )
+    val supportingTextColor by animateColorAsState(
+        targetValue = if (isBlocked) MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = mifiFastEffectsSpec(),
+        label = "device-item-supporting-text"
+    )
     val avatarColor by animateColorAsState(
         targetValue = if (isBlocked) {
-            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)
+            MaterialTheme.colorScheme.errorContainer
         } else {
-            AppColors.successContainer().copy(alpha = 0.7f)
+            MaterialTheme.colorScheme.primaryContainer
         },
         animationSpec = mifiFastEffectsSpec(),
         label = "device-item-avatar"
     )
     val avatarTextColor by animateColorAsState(
-        targetValue = if (isBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+        targetValue = if (isBlocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
         animationSpec = mifiFastEffectsSpec(),
         label = "device-item-avatar-text"
     )
     val animatedStatusColor by animateColorAsState(
-        targetValue = statusColor,
+        targetValue = if (isBlocked) MaterialTheme.colorScheme.onErrorContainer else statusColor,
         animationSpec = mifiFastEffectsSpec(),
         label = "device-item-status"
     )
@@ -345,6 +355,7 @@ fun DeviceListItem(
             .pressable(onClick),
         shape = MaterialTheme.shapes.large,
         color = containerColor,
+        contentColor = contentColor,
         border = BorderStroke(1.dp, borderColor)
     ) {
         Row(
@@ -379,19 +390,19 @@ fun DeviceListItem(
                     Text(
                         text = ip,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = supportingTextColor
                     )
                 }
                 Text(
                     text = mac,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = supportingTextColor
                 )
                 if (!extraInfo.isNullOrBlank()) {
                     Text(
                         text = extraInfo,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = supportingTextColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

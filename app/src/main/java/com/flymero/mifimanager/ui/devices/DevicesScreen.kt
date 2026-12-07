@@ -61,7 +61,6 @@ import com.flymero.mifimanager.ui.components.InfoRow
 import com.flymero.mifimanager.ui.components.KeyValueRow
 import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 import com.flymero.mifimanager.ui.components.SectionCard
-import com.flymero.mifimanager.ui.theme.ErrorLight
 import com.flymero.mifimanager.ui.theme.Success
 import com.flymero.mifimanager.ui.theme.mifiDefaultSpatialSpec
 import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
@@ -192,7 +191,7 @@ fun DevicesScreen(
                                 }
                             }
                             items(blockedDevices, key = { it.mac }) { device ->
-                                ClientDeviceItem(device, "已屏蔽", ErrorLight, true, currentDeviceMac, context, viewModel) {
+                                ClientDeviceItem(device, "已屏蔽", MaterialTheme.colorScheme.onErrorContainer, true, currentDeviceMac, context, viewModel) {
                                     selectedDevice = device
                                 }
                             }
@@ -208,7 +207,7 @@ fun DevicesScreen(
                             }
                         }
                         2 -> items(blockedDevices, key = { it.mac }) { device ->
-                            ClientDeviceItem(device, "已屏蔽", ErrorLight, true, currentDeviceMac, context, viewModel) {
+                            ClientDeviceItem(device, "已屏蔽", MaterialTheme.colorScheme.onErrorContainer, true, currentDeviceMac, context, viewModel) {
                                 selectedDevice = device
                             }
                         }

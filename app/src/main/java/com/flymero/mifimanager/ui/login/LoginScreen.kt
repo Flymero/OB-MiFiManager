@@ -25,8 +25,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -105,14 +104,17 @@ fun LoginScreen(
         ) {
             IconButton(
                 shapes = IconButtonDefaults.shapes(),
-                onClick = themeControl.toggle,
+                onClick = {
+                    keyboard?.hide()
+                    themeControl.openThemePicker()
+                },
                 colors = IconButtonDefaults.iconButtonColors(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
                 )
             ) {
                 Icon(
-                    imageVector = if (themeControl.isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
-                    contentDescription = if (themeControl.isDark) "切换到浅色模式" else "切换到深色模式"
+                    imageVector = Icons.Default.Palette,
+                    contentDescription = "主题与外观"
                 )
             }
         }

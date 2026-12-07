@@ -34,10 +34,9 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.SimCard
@@ -168,10 +167,10 @@ fun DeviceScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
 
-                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = themeControl.toggle) {
+                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = themeControl.openThemePicker) {
                         Icon(
-                            imageVector = if (themeControl.isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
-                            contentDescription = if (themeControl.isDark) "切换到浅色模式" else "切换到深色模式"
+                            imageVector = Icons.Default.Palette,
+                            contentDescription = "主题与外观"
                         )
                     }
                 }

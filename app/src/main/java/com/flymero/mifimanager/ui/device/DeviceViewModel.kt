@@ -265,6 +265,7 @@ class DeviceViewModel @Inject constructor(
             saveSnapshot()
             recovered
         }, onResult = { success, text ->
+            repository.finishRebootRecovery()
             repository.releaseMutation(token)
             saveSnapshot(_state.value)
             if (!success) message(text)

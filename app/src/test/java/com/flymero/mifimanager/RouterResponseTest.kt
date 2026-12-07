@@ -105,4 +105,66 @@ class RouterResponseTest {
         assertTrue(isUncertainWriteFailure(java.net.SocketTimeoutException()))
         assertFalse(isUncertainWriteFailure(java.net.ConnectException()))
     }
+    @Test fun rebootAuthRejectionRetainsSessionButStillFailsTheRead() {
+        val token = auth.beginRebootRecovery()
+        assertNotNull(token)
+        try { request("KICKOFF"); fail("Read must not be accepted") }
+        catch (_: RouterAuthenticationException) { }
+        assertTrue(auth.authenticated.value)
+        assertFalse(auth.sessionExpired.value)
+        assertNotNull(auth.rebootRecoveryCredentials())
+        auth.endRebootRecovery(token)
+        assertNull(auth.rebootRecoveryCredentials())
+    }
+
+    @Test fun endingRebootGuardRestoresStrictExpiry() {
+        val token = auth.beginRebootRecovery()
+        auth.endRebootRecovery(token)
+        try { request("KICKOFF"); fail("Must expire outside reboot") }
+        catch (_: RouterAuthenticationException) { }
+        assertTrue(auth.sessionExpired.value)
+    }
+
+    @Test fun repeatedRebootRecoveryCannotMaskPersistentAuthFailure() {
+        auth.beginRebootRecovery()
+        repeat(3) {
+            auth.handleAuthenticationFailure(auth.sessionVersion())
+            val credentials = requireNotNull(auth.rebootRecoveryCredentials())
+            assertEquals("RecoveryCredentials(redacted)", credentials.toString())
+            assertTrue(auth.completeRebootRecovery(credentials, "realm", "nonce-$it", "auth"))
+        }
+        auth.handleAuthenticationFailure(auth.sessionVersion())
+        assertTrue(auth.sessionExpired.value)
+        assertFalse(auth.authenticated.value)
+    }
+
+    @Test fun successfulRecoveryRejectsOldResponsesAndLogoutInvalidatesRecoveryToken() {
+        val token = auth.beginRebootRecovery()
+        val oldVersion = auth.sessionVersion()
+        auth.handleAuthenticationFailure(oldVersion)
+        val credentials = requireNotNull(auth.rebootRecoveryCredentials())
+        assertTrue(auth.completeRebootRecovery(credentials, "realm", "fresh", "auth"))
+        auth.handleAuthenticationFailure(oldVersion)
+        assertTrue(auth.authenticated.value)
+        auth.clearCredentials()
+        assertFalse(auth.completeRebootRecovery(credentials, "realm", "late", "auth"))
+        auth.endRebootRecovery(token)
+        assertNull(auth.rebootRecoveryCredentials())
+    }
+
+    @Test fun rebootHttpUnauthorizedDoesNotLogOutBeforeRecovery() {
+        auth.beginRebootRecovery()
+        try { request("UNAUTHORIZED", 401); fail("Unauthorized read still fails") }
+        catch (_: RouterAuthenticationException) { }
+        assertTrue(auth.authenticated.value)
+        assertFalse(auth.sessionExpired.value)
+        assertNotNull(auth.rebootRecoveryCredentials())
+    }
+
+    @Test fun unauthenticatedSessionCannotOpenARebootRecoveryGuard() {
+        auth.clearCredentials()
+        assertNull(auth.beginRebootRecovery())
+        assertNull(auth.rebootRecoveryCredentials())
+    }
+
 }

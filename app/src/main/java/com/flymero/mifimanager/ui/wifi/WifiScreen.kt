@@ -49,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,57 +85,12 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
     PageActivityEffect(onActive = viewModel::setActive)
     val appToast = LocalAppToast.current
 
-    var ssid by remember { mutableStateOf(state.securityInfo.decodedSsid()) }
-    var password by remember { mutableStateOf(state.securityInfo.currentKey()) }
-    var passwordVisible by remember { mutableStateOf(false) }
-    var selectedMode by remember { mutableStateOf(state.securityInfo.mode) }
-    var apIsolate by remember { mutableStateOf(state.wlanInfo.apIsolate == "1") }
-    var ssidBroadcast by remember { mutableStateOf(state.securityInfo.ssidBcast == "1") }
-    var autoOffEnabled by remember { mutableStateOf(state.wlanInfo.wifiSleepTime != "0") }
-    var autoOffMinutes by remember { mutableStateOf(state.wlanInfo.wifiSleepTime.takeUnless { it == "0" }.orEmpty()) }
-    var autoChannel by remember { mutableStateOf(state.wlanInfo.bandwidthAcsOrDefault() == "1") }
-    var selectedChannel by remember { mutableStateOf(state.wlanInfo.channel) }
-    var selectedBandwidth by remember { mutableStateOf(state.wlanInfo.bandwidth) }
-    var maxClients by remember { mutableStateOf(state.wlanInfo.maxClients) }
-    var lastSecurity by remember { mutableStateOf(state.securityInfo) }
-    var lastWlan by remember { mutableStateOf(state.wlanInfo) }
-    LaunchedEffect(state.securityInfo) {
-        val old = lastSecurity
-        val dirty = ssid != old.decodedSsid() || password != old.currentKey() ||
-            selectedMode != old.mode || ssidBroadcast != (old.ssidBcast == "1")
-        if (!dirty) {
-            ssid = state.securityInfo.decodedSsid(); password = state.securityInfo.currentKey()
-            selectedMode = state.securityInfo.mode; ssidBroadcast = state.securityInfo.ssidBcast == "1"
-        }
-        lastSecurity = state.securityInfo
-    }
-    LaunchedEffect(state.wlanInfo) {
-        val old = lastWlan
-        val dirty = apIsolate != (old.apIsolate == "1") || autoOffEnabled != (old.wifiSleepTime != "0") ||
-            autoOffMinutes != old.wifiSleepTime.takeUnless { it == "0" }.orEmpty() ||
-            autoChannel != (old.bandwidthAcsOrDefault() == "1") || selectedChannel != old.channel ||
-            selectedBandwidth != old.bandwidth || maxClients != old.maxClients
-        if (!dirty) {
-            apIsolate = state.wlanInfo.apIsolate == "1"
-            autoOffEnabled = state.wlanInfo.wifiSleepTime != "0"
-            autoOffMinutes = state.wlanInfo.wifiSleepTime.takeUnless { it == "0" }.orEmpty()
-            autoChannel = state.wlanInfo.bandwidthAcsOrDefault() == "1"
-            selectedChannel = state.wlanInfo.channel; selectedBandwidth = state.wlanInfo.bandwidth
-            maxClients = state.wlanInfo.maxClients
-        }
-        lastWlan = state.wlanInfo
-    }
-
-    var wpsPin by remember { mutableStateOf("") }
-    var showSecurityModeSheet by remember { mutableStateOf(false) }
-
     LaunchedEffect(state.saveResult) {
         state.saveResult?.let {
             appToast.show(it)
             viewModel.clearResult()
         }
     }
-
     if (state.isLoading) {
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -143,6 +99,35 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
         ) { MiFiLoadingIndicator() }
         return
     }
+
+    // Synchronize before composing controls, never show defaults then animate a readback.
+    var editor by remember {
+        mutableStateOf(WifiEditorPresentation.from(state.securityInfo, state.wlanInfo, state.securityReady, state.wlanReady))
+    }
+    val synchronizedEditor = editor.sync(state.securityInfo, state.wlanInfo, state.securityReady, state.wlanReady)
+    if (synchronizedEditor != editor) editor = synchronizedEditor
+    var wifiSwitch by remember { mutableStateOf(WifiSwitchPresentation(state.wlanInfo.wlanEnable == "1", state.wlanReady)) }
+    val synchronizedSwitch = wifiSwitch.sync(
+        state.wlanInfo.wlanEnable == "1", state.wlanReady,
+        saving = state.isSaving, resultAvailable = state.saveResult != null
+    )
+    if (synchronizedSwitch != wifiSwitch) wifiSwitch = synchronizedSwitch
+
+    val ssid = editor.security.ssid
+    val password = editor.security.password
+    val selectedMode = editor.security.mode
+    val ssidBroadcast = editor.security.broadcast
+    val apIsolate = editor.wlan.apIsolate
+    val autoOffEnabled = editor.wlan.autoOff
+    val autoOffMinutes = editor.wlan.autoOffMinutes
+    val autoChannel = editor.wlan.autoChannel
+    val selectedChannel = editor.wlan.channel
+    val selectedBandwidth = editor.wlan.bandwidth
+    val maxClients = editor.wlan.maxClients
+    var passwordVisible by remember { mutableStateOf(false) }
+
+    var wpsPin by remember { mutableStateOf("") }
+    var showSecurityModeSheet by remember { mutableStateOf(false) }
 
     val securityModes = securityModeOptions()
     val autoOffError = if (state.wlanReady) autoOffMinutesError(autoOffEnabled, autoOffMinutes) else null
@@ -182,258 +167,271 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    MiFiActionSwitch(
-                        label = "WiFi 开关",
-                        checked = state.wlanInfo.wlanEnable == "1",
-                        onCheckedChange = viewModel::setWifiEnabled,
-                        loading = state.isSaving,
-                        enabled = state.canEditWlan
-                    )
+                    key(wifiSwitch.readRevision) {
+                        MiFiActionSwitch(
+                            label = "WiFi 开关",
+                            checked = state.wlanInfo.wlanEnable == "1",
+                            onCheckedChange = { target ->
+                                viewModel.setWifiEnabled(target)
+                                if (viewModel.state.value.isSaving) wifiSwitch = wifiSwitch.request(target)
+                            },
+                            loading = state.isSaving,
+                            enabled = state.canEditWlan
+                        )
+                    }
                 }
             }
 
-            SectionCard {
-                CardTitle("网络设置")
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
-                        value = ssid,
-                        onValueChange = { ssid = it },
-                        enabled = state.canEditSecurity,
-                        label = { Text("SSID（网络名称）") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        shape = MaterialTheme.shapes.large
-                    )
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        enabled = state.canEditSecurity,
-                        label = { Text("密码") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        shape = MaterialTheme.shapes.large,
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Password,
-                            autoCorrectEnabled = false
-                        ),
-                        trailingIcon = {
-                            IconButton(shapes = IconButtonDefaults.shapes(), onClick = { passwordVisible = !passwordVisible }) {
+            key(editor.securityReadRevision) {
+                SectionCard {
+                    CardTitle("网络设置")
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedTextField(
+                            value = ssid,
+                            onValueChange = { editor = editor.copy(security = editor.security.copy(ssid = it)) },
+                            enabled = state.canEditSecurity,
+                            label = { Text("SSID（网络名称）") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.large
+                        )
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { editor = editor.copy(security = editor.security.copy(password = it)) },
+                            enabled = state.canEditSecurity,
+                            label = { Text("密码") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.large,
+                            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                autoCorrectEnabled = false
+                            ),
+                            trailingIcon = {
+                                IconButton(shapes = IconButtonDefaults.shapes(), onClick = { passwordVisible = !passwordVisible }) {
+                                    Icon(
+                                        if (passwordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                        contentDescription = if (passwordVisible) "隐藏密码" else "显示密码"
+                                    )
+                                }
+                            }
+                        )
+                        OutlinedButton(
+                            contentPadding = ButtonDefaults.ContentPadding,
+                            onClick = { showSecurityModeSheet = true },
+                            enabled = state.canEditSecurity,
+                            modifier = Modifier.fillMaxWidth(),
+                            shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
+                        ) {
+                            Text("加密方式：${securityModeLabel(selectedMode)}")
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "隐藏 SSID",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            MiFiSwitch(label = "隐藏 SSID", checked = state.securityReady && !ssidBroadcast, onCheckedChange = { editor = editor.copy(security = editor.security.copy(broadcast = !it)) }, enabled = state.canEditSecurity)
+                        }
+
+                        Surface(
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Icon(
-                                    if (passwordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                    contentDescription = if (passwordVisible) "隐藏密码" else "显示密码"
+                                    Icons.Default.Info,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = securityError ?: "修改后点击保存设置",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
-                    )
-                    OutlinedButton(
-                        contentPadding = ButtonDefaults.ContentPadding,
-                        onClick = { showSecurityModeSheet = true },
-                        enabled = state.canEditSecurity,
-                        modifier = Modifier.fillMaxWidth(),
-                        shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
-                    ) {
-                        Text("加密方式：${securityModeLabel(selectedMode)}")
+
+                        Button(
+                            contentPadding = ButtonDefaults.ContentPadding,
+                            onClick = { viewModel.saveSecurity(ssid, password, selectedMode, ssidBroadcast) },
+                            enabled = state.canEditSecurity && securityError == null,
+                            modifier = Modifier.align(Alignment.End),
+                            shapes = ButtonDefaults.shapes(shape = CircleShape)
+                        ) {
+                            MiFiActionContent(loading = state.isSaving) { Text("保存设置") }
+                        }
                     }
+                }
+            }
+
+            key(editor.wlanReadRevision) {
+                SectionCard {
+                    CardTitle("高级设置")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "自动信道",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (!state.wlanReady) "--" else if (autoChannel) "路由器自动选择最佳信道" else "手动指定信道和带宽",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        MiFiSwitch(label = "自动信道", checked = state.wlanReady && autoChannel, onCheckedChange = { editor = editor.copy(wlan = editor.wlan.copy(autoChannel = it)) }, enabled = state.canEditWlan)
+                    }
+                    AnimatedVisibility(
+                        visible = state.wlanReady && !autoChannel,
+                        enter = fadeIn(mifiFastEffectsSpec()) + expandVertically(mifiFastSpatialSpec()),
+                        exit = fadeOut(mifiFastEffectsSpec()) + shrinkVertically(mifiFastSpatialSpec())
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionDivider()
+                            ChannelSelector(
+                                selectedChannel = selectedChannel,
+                                firstChannel = state.wlanInfo.firstChannel.toIntOrNull() ?: 1,
+                                lastChannel = state.wlanInfo.lastChannel.toIntOrNull() ?: 13,
+                                enabled = state.canEditWlan,
+                                onChannelSelected = { editor = editor.copy(wlan = editor.wlan.copy(channel = it)) }
+                            )
+                            SectionDivider()
+                            BandwidthSelector(
+                                selectedBandwidth = selectedBandwidth,
+                                only20m = state.wlanInfo.only20m == "1",
+                                enabled = state.canEditWlan,
+                                onBandwidthSelected = { editor = editor.copy(wlan = editor.wlan.copy(bandwidth = it)) }
+                            )
+                        }
+                    }
+                    SectionDivider()
+                    OutlinedTextField(
+                        value = maxClients,
+                        onValueChange = { editor = editor.copy(wlan = editor.wlan.copy(maxClients = it.filter { c -> c in '0'..'9' }.take(3))) },
+                        enabled = state.canEditWlan,
+                        label = { Text("最大连接数") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        supportingText = { Text(clientsError ?: state.wlanInfo.maxClientsLimit()?.let { "支持 1–$it 台设备" } ?: "--") },
+                        isError = clientsError != null,
+                        shape = MaterialTheme.shapes.large
+                    )
+                    SectionDivider()
+                    KeyValueRow("Beacon 周期", state.wlanInfo.beaconPeriod.takeIf { it.isNotBlank() }?.let { "$it ms" } ?: "--")
+                    SectionDivider()
+                    KeyValueRow("DTIM 间隔", state.wlanInfo.dtimInterval.ifBlank { "--" })
+                    SectionDivider()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "隐藏 SSID",
+                            text = "AP 隔离",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        MiFiSwitch(label = "隐藏 SSID", checked = state.securityReady && !ssidBroadcast, onCheckedChange = { ssidBroadcast = !it }, enabled = state.canEditSecurity)
+                        MiFiSwitch(label = "AP 隔离", checked = state.wlanReady && apIsolate, onCheckedChange = { editor = editor.copy(wlan = editor.wlan.copy(apIsolate = it)) }, enabled = state.canEditWlan)
                     }
-
-                    Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    Button(
+                        contentPadding = ButtonDefaults.ContentPadding,
+                        onClick = {
+                            viewModel.saveWlanSettings(
+                                apIsolate = apIsolate,
+                                bandwidthAcs = autoChannel,
+                                channel = selectedChannel,
+                                bandwidth = selectedBandwidth,
+                                maxClients = maxClients
+                            )
+                        },
+                        enabled = state.canEditWlan && clientsError == null,
+                        modifier = Modifier.align(Alignment.End),
+                        shapes = ButtonDefaults.shapes(shape = CircleShape)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Default.Info,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        MiFiActionContent(loading = state.isSaving) { Text("保存高级设置") }
+                    }
+                }
+            }
+
+            key(editor.wlanReadRevision) {
+                SectionCard {
+                    CardTitle("WiFi 自动关闭")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "启用定时关闭",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = securityError ?: "修改后点击保存设置",
+                                text = if (!state.wlanReady) "--" else if (autoOffEnabled) "按设备的自动关闭设置执行" else "当前不启用定时关闭",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        MiFiSwitch(
+                            label = "启用定时关闭",
+                            checked = state.wlanReady && autoOffEnabled,
+                            enabled = state.canEditWlan,
+                            onCheckedChange = {
+                                editor = editor.copy(wlan = editor.wlan.copy(
+                                    autoOff = it,
+                                    autoOffMinutes = if (it && autoOffMinutes.isBlank()) "10" else autoOffMinutes
+                                ))
+                            }
+                        )
                     }
-
+                    AnimatedVisibility(
+                        visible = state.wlanReady && autoOffEnabled,
+                        enter = fadeIn(mifiFastEffectsSpec()) + expandVertically(mifiFastSpatialSpec()),
+                        exit = fadeOut(mifiFastEffectsSpec()) + shrinkVertically(mifiFastSpatialSpec())
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionDivider()
+                            OutlinedTextField(
+                                value = autoOffMinutes,
+                                onValueChange = { editor = editor.copy(wlan = editor.wlan.copy(autoOffMinutes = it.filter(Char::isDigit).take(2))) },
+                                enabled = state.canEditWlan,
+                                label = { Text("关闭前等待时间（分钟）") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                supportingText = { Text(autoOffError ?: "支持 10-60 分钟") },
+                                isError = autoOffError != null,
+                                shape = MaterialTheme.shapes.large
+                            )
+                        }
+                    }
                     Button(
                         contentPadding = ButtonDefaults.ContentPadding,
-                        onClick = { viewModel.saveSecurity(ssid, password, selectedMode, ssidBroadcast) },
-                        enabled = state.canEditSecurity && securityError == null,
+                        onClick = { viewModel.saveWifiAutoOff(autoOffEnabled, autoOffMinutes) },
+                        enabled = state.canEditWlan && autoOffError == null,
                         modifier = Modifier.align(Alignment.End),
                         shapes = ButtonDefaults.shapes(shape = CircleShape)
                     ) {
-                        MiFiActionContent(loading = state.isSaving) { Text("保存设置") }
+                        MiFiActionContent(loading = state.isSaving) { Text("保存定时设置") }
                     }
-                }
-            }
-
-            SectionCard {
-                CardTitle("高级设置")
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "自动信道",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = if (!state.wlanReady) "--" else if (autoChannel) "路由器自动选择最佳信道" else "手动指定信道和带宽",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    MiFiSwitch(label = "自动信道", checked = state.wlanReady && autoChannel, onCheckedChange = { autoChannel = it }, enabled = state.canEditWlan)
-                }
-                AnimatedVisibility(
-                    visible = state.wlanReady && !autoChannel,
-                    enter = fadeIn(mifiFastEffectsSpec()) + expandVertically(mifiFastSpatialSpec()),
-                    exit = fadeOut(mifiFastEffectsSpec()) + shrinkVertically(mifiFastSpatialSpec())
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SectionDivider()
-                        ChannelSelector(
-                            selectedChannel = selectedChannel,
-                            firstChannel = state.wlanInfo.firstChannel.toIntOrNull() ?: 1,
-                            lastChannel = state.wlanInfo.lastChannel.toIntOrNull() ?: 13,
-                            enabled = state.canEditWlan,
-                            onChannelSelected = { selectedChannel = it }
-                        )
-                        SectionDivider()
-                        BandwidthSelector(
-                            selectedBandwidth = selectedBandwidth,
-                            only20m = state.wlanInfo.only20m == "1",
-                            enabled = state.canEditWlan,
-                            onBandwidthSelected = { selectedBandwidth = it }
-                        )
-                    }
-                }
-                SectionDivider()
-                OutlinedTextField(
-                    value = maxClients,
-                    onValueChange = { maxClients = it.filter { c -> c in '0'..'9' }.take(3) },
-                    enabled = state.canEditWlan,
-                    label = { Text("最大连接数") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    supportingText = { Text(clientsError ?: state.wlanInfo.maxClientsLimit()?.let { "支持 1–$it 台设备" } ?: "--") },
-                    isError = clientsError != null,
-                    shape = MaterialTheme.shapes.large
-                )
-                SectionDivider()
-                KeyValueRow("Beacon 周期", state.wlanInfo.beaconPeriod.takeIf { it.isNotBlank() }?.let { "$it ms" } ?: "--")
-                SectionDivider()
-                KeyValueRow("DTIM 间隔", state.wlanInfo.dtimInterval.ifBlank { "--" })
-                SectionDivider()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "AP 隔离",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    MiFiSwitch(label = "AP 隔离", checked = state.wlanReady && apIsolate, onCheckedChange = { apIsolate = it }, enabled = state.canEditWlan)
-                }
-                Button(
-                    contentPadding = ButtonDefaults.ContentPadding,
-                    onClick = {
-                        viewModel.saveWlanSettings(
-                            apIsolate = apIsolate,
-                            bandwidthAcs = autoChannel,
-                            channel = selectedChannel,
-                            bandwidth = selectedBandwidth,
-                            maxClients = maxClients
-                        )
-                    },
-                    enabled = state.canEditWlan && clientsError == null,
-                    modifier = Modifier.align(Alignment.End),
-                    shapes = ButtonDefaults.shapes(shape = CircleShape)
-                ) {
-                    MiFiActionContent(loading = state.isSaving) { Text("保存高级设置") }
-                }
-            }
-
-            SectionCard {
-                CardTitle("WiFi 自动关闭")
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "启用定时关闭",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = if (!state.wlanReady) "--" else if (autoOffEnabled) "按设备的自动关闭设置执行" else "当前不启用定时关闭",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    MiFiSwitch(
-                        label = "启用定时关闭",
-                        checked = state.wlanReady && autoOffEnabled,
-                        enabled = state.canEditWlan,
-                        onCheckedChange = {
-                            autoOffEnabled = it
-                            if (it && autoOffMinutes.isBlank()) autoOffMinutes = "10"
-                        }
-                    )
-                }
-                AnimatedVisibility(
-                    visible = autoOffEnabled,
-                    enter = fadeIn(mifiFastEffectsSpec()) + expandVertically(mifiFastSpatialSpec()),
-                    exit = fadeOut(mifiFastEffectsSpec()) + shrinkVertically(mifiFastSpatialSpec())
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SectionDivider()
-                        OutlinedTextField(
-                            value = autoOffMinutes,
-                            onValueChange = { autoOffMinutes = it.filter(Char::isDigit).take(2) },
-                            enabled = state.canEditWlan,
-                            label = { Text("关闭前等待时间（分钟）") },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            supportingText = { Text(autoOffError ?: "支持 10-60 分钟") },
-                            isError = autoOffError != null,
-                            shape = MaterialTheme.shapes.large
-                        )
-                    }
-                }
-                Button(
-                    contentPadding = ButtonDefaults.ContentPadding,
-                    onClick = { viewModel.saveWifiAutoOff(autoOffEnabled, autoOffMinutes) },
-                    enabled = state.canEditWlan && autoOffError == null,
-                    modifier = Modifier.align(Alignment.End),
-                    shapes = ButtonDefaults.shapes(shape = CircleShape)
-                ) {
-                    MiFiActionContent(loading = state.isSaving) { Text("保存定时设置") }
                 }
             }
 
@@ -484,7 +482,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                         enabled = state.canEditSecurity,
                         onClick = {
                             showSecurityModeSheet = false
-                            selectedMode = option.value
+                            editor = editor.copy(security = editor.security.copy(mode = option.value))
                         },
                         modifier = Modifier
                             .fillMaxWidth()

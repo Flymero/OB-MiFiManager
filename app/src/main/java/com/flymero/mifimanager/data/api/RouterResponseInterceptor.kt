@@ -14,7 +14,7 @@ class RouterResponseInterceptor(private val auth: DigestAuthInterceptor) : Inter
         val body = response.peekBody(1024 * 1024).string()
         if (response.code == 401 || response.code == 403 || RouterProtocol.isAuthenticationFailure(body)) {
             response.close()
-            auth.invalidateSession(sessionVersion)
+            auth.handleAuthenticationFailure(sessionVersion)
             throw RouterAuthenticationException()
         }
         if (response.isSuccessful && request.url.queryParameter("method") == "get" &&

@@ -2,6 +2,7 @@ package com.flymero.mifimanager.data.repository
 
 import com.flymero.mifimanager.data.api.DigestAuthInterceptor
 import com.flymero.mifimanager.data.api.MiFiApi
+import com.flymero.mifimanager.data.api.RouterAuthenticationException
 import com.flymero.mifimanager.data.api.RouterProtocol
 import com.flymero.mifimanager.data.api.routerCall
 import com.flymero.mifimanager.data.local.DataStoreHelper
@@ -69,7 +70,11 @@ class MiFiRepository @Inject constructor(
     private suspend fun <T> localRead(key: String, block: suspend () -> T): Result<T> {
         val session = sessionGeneration
         val epoch = localDataEpoch
-        val result = routerCall { block() }
+        var result = routerCall { block() }
+        // Retry only a read after bounded, reboot-scoped reauthentication. Never replay a write.
+        if (result.exceptionOrNull() is RouterAuthenticationException && recoverRebootSession()) {
+            result = routerCall { block() }
+        }
         if (session != sessionGeneration) throw CancellationException("Session changed")
         if (epoch != localDataEpoch) return Result.failure(IllegalStateException("设备数据已失效"))
         result.exceptionOrNull()?.let { error ->
@@ -129,6 +134,7 @@ class MiFiRepository @Inject constructor(
     val planState get() = planStore.state
     suspend fun ensurePlanInfo() = planStore.load()
     private suspend fun clearSessionState() = withContext(NonCancellable + Dispatchers.Main.immediate) {
+        finishRebootRecovery()
         sessionGeneration++
         operations.reset()
         mutation.set(0)
@@ -157,67 +163,16 @@ class MiFiRepository @Inject constructor(
             digestAuthInterceptor.clearCredentials()
             val version = digestAuthInterceptor.sessionVersion()
             attemptVersion = version
-            val challengeRequest = Request.Builder()
-                .url("http://192.168.1.1/login.cgi")
-                .build()
-            val challengeResponse = okHttpClient.newBuilder()
-                .followRedirects(false)
-                .build()
-                .newCall(challengeRequest).awaitResponse()
-
-            val authHeader = challengeResponse.use { it.header("WWW-Authenticate") }
-            currentCoroutineContext().ensureActive()
-            if (authHeader == null || !authHeader.startsWith("Digest")) return@withContext LoginResult.InvalidResponse
-
-            val params = parseDigestHeader(authHeader)
-            val realm = params["realm"]?.takeIf { it.isNotBlank() } ?: return@withContext LoginResult.InvalidResponse
-            val nonce = params["nonce"]?.takeIf { it.isNotBlank() } ?: return@withContext LoginResult.InvalidResponse
-            val qop = params["qop"] ?: "auth"
-            val nc = "00000001"
-            val cnonce = generateCnonce()
-
-            val encodedUsername = RouterProtocol.encodeCredential(username)
-            val encodedPassword = RouterProtocol.encodeCredential(password)
-            val ha1 = md5("$encodedUsername:$realm:$encodedPassword")
-            val ha2 = md5("GET:$LOGIN_DIGEST_URI")
-            val response = md5("$ha1:$nonce:$nc:$cnonce:$qop:$ha2")
-
-            val loginUrl = "http://192.168.1.1/login.cgi".toHttpUrl().newBuilder()
-                .addQueryParameter("Action", "Digest")
-                .addEncodedQueryParameter("username", encodedUsername)
-                .addQueryParameter("realm", realm).addQueryParameter("nonce", nonce)
-                .addQueryParameter("response", response).addQueryParameter("qop", qop)
-                .addQueryParameter("cnonce", cnonce).addQueryParameter("temp", "marvell")
-                .addQueryParameter("_", System.currentTimeMillis().toString()).build()
-
-            val authCnonce = generateCnonce()
-            val authHa2 = md5("GET:$XML_ACTION_DIGEST_URI")
-            val authResponse = md5("$ha1:$nonce:$nc:$authCnonce:$qop:$authHa2")
-            val authValue = "Digest username=\"$encodedUsername\", realm=\"$realm\", " +
-                "nonce=\"$nonce\", uri=\"$XML_ACTION_DIGEST_URI\", response=\"$authResponse\", " +
-                "qop=$qop, nc=$nc, cnonce=\"$authCnonce\""
-
-            val loginRequest = Request.Builder()
-                .url(loginUrl)
-                .header("Authorization", authValue)
-                .build()
-            val loginResponse = okHttpClient.newBuilder()
-                .followRedirects(false)
-                .build()
-                .newCall(loginRequest).awaitResponse()
-            val result = loginResponse.use {
-                val body = it.body?.string().orEmpty()
-                when {
-                    RouterProtocol.loginSucceeded(it.code, body) -> LoginResult.Success
-                    it.code == 401 || it.code == 403 || RouterProtocol.isAuthenticationFailure(body) -> LoginResult.InvalidCredentials
-                    else -> LoginResult.InvalidResponse
-                }
+            var challenge: Triple<String, String, String>? = null
+            val result = authenticate(RouterProtocol.encodeCredential(username), RouterProtocol.encodeCredential(password)) {
+                realm, nonce, qop -> challenge = Triple(realm, nonce, qop)
             }
             currentCoroutineContext().ensureActive()
             if (result == LoginResult.Success) withContext(Dispatchers.Main.immediate) {
                 if (digestAuthInterceptor.sessionVersion() != version) throw CancellationException("Authentication changed")
                 clearSessionState()
                 currentCoroutineContext().ensureActive()
+                val (realm, nonce, qop) = requireNotNull(challenge)
                 if (!digestAuthInterceptor.completeLogin(username, password, realm, nonce, qop, version)) {
                     throw CancellationException("Authentication changed")
                 }
@@ -237,6 +192,97 @@ class MiFiRepository @Inject constructor(
             return LoginResult.Unreachable
         } catch (e: Exception) {
             return LoginResult.InvalidResponse
+        } finally {
+            authenticationMutex.unlock()
+        }
+    }
+
+    private suspend fun authenticate(encodedUsername: String, encodedPassword: String,
+        onSuccess: (String, String, String) -> Unit): LoginResult {
+        val challengeRequest = Request.Builder()
+            .url("http://192.168.1.1/login.cgi")
+            .build()
+        val challengeResponse = okHttpClient.newBuilder()
+            .followRedirects(false)
+            .build()
+            .newCall(challengeRequest).awaitResponse()
+
+        val authHeader = challengeResponse.use { it.header("WWW-Authenticate") }
+        currentCoroutineContext().ensureActive()
+        if (authHeader == null || !authHeader.startsWith("Digest")) return LoginResult.InvalidResponse
+
+        val params = parseDigestHeader(authHeader)
+        val realm = params["realm"]?.takeIf { it.isNotBlank() } ?: return LoginResult.InvalidResponse
+        val nonce = params["nonce"]?.takeIf { it.isNotBlank() } ?: return LoginResult.InvalidResponse
+        val qop = params["qop"] ?: "auth"
+        val nc = "00000001"
+        val cnonce = generateCnonce()
+
+        val ha1 = md5("$encodedUsername:$realm:$encodedPassword")
+        val ha2 = md5("GET:$LOGIN_DIGEST_URI")
+        val response = md5("$ha1:$nonce:$nc:$cnonce:$qop:$ha2")
+
+        val loginUrl = "http://192.168.1.1/login.cgi".toHttpUrl().newBuilder()
+            .addQueryParameter("Action", "Digest")
+            .addEncodedQueryParameter("username", encodedUsername)
+            .addQueryParameter("realm", realm).addQueryParameter("nonce", nonce)
+            .addQueryParameter("response", response).addQueryParameter("qop", qop)
+            .addQueryParameter("cnonce", cnonce).addQueryParameter("temp", "marvell")
+            .addQueryParameter("_", System.currentTimeMillis().toString()).build()
+
+        val authCnonce = generateCnonce()
+        val authHa2 = md5("GET:$XML_ACTION_DIGEST_URI")
+        val authResponse = md5("$ha1:$nonce:$nc:$authCnonce:$qop:$authHa2")
+        val authValue = "Digest username=\"$encodedUsername\", realm=\"$realm\", " +
+            "nonce=\"$nonce\", uri=\"$XML_ACTION_DIGEST_URI\", response=\"$authResponse\", " +
+            "qop=$qop, nc=$nc, cnonce=\"$authCnonce\""
+
+        val loginRequest = Request.Builder()
+            .url(loginUrl)
+            .header("Authorization", authValue)
+            .build()
+        val loginResponse = okHttpClient.newBuilder()
+            .followRedirects(false)
+            .build()
+            .newCall(loginRequest).awaitResponse()
+        return loginResponse.use {
+            val body = it.body?.string().orEmpty()
+            currentCoroutineContext().ensureActive()
+            when {
+                RouterProtocol.loginSucceeded(it.code, body) -> {
+                    onSuccess(realm, nonce, qop)
+                    LoginResult.Success
+                }
+                it.code == 401 || it.code == 403 || RouterProtocol.isAuthenticationFailure(body) -> LoginResult.InvalidCredentials
+                else -> LoginResult.InvalidResponse
+            }
+        }
+    }
+
+    private var rebootRecoveryToken: Long? = null
+
+    fun finishRebootRecovery() {
+        digestAuthInterceptor.endRebootRecovery(rebootRecoveryToken)
+        rebootRecoveryToken = null
+    }
+
+    /** Uses in-memory credentials only; no logout, preference changes or new repository session. */
+    internal suspend fun recoverRebootSession(): Boolean {
+        if (digestAuthInterceptor.rebootRecoveryCredentials() == null || !authenticationMutex.tryLock()) return false
+        try {
+            val credentials = digestAuthInterceptor.rebootRecoveryCredentials() ?: return false
+            var recovered = false
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    authenticate(credentials.encodedUsername, credentials.encodedPassword) { realm, nonce, qop ->
+                        recovered = digestAuthInterceptor.completeRebootRecovery(credentials, realm, nonce, qop)
+                    }
+                } catch (error: CancellationException) { throw error }
+                catch (_: IOException) { LoginResult.Unreachable }
+            }
+            // A real bad-password rejection still ends the session; connection/startup errors do not.
+            if (result == LoginResult.InvalidCredentials) digestAuthInterceptor.invalidateSession(credentials.version)
+            return result == LoginResult.Success && recovered
         } finally {
             authenticationMutex.unlock()
         }
@@ -330,7 +376,19 @@ class MiFiRepository @Inject constructor(
     suspend fun setCustomFw(data: Map<String, Any>): Result<ApiResult> =
         routerCall { api.setCustomFw(jsonBody(data)) }
 
-    suspend fun restartDevice(): Result<Boolean> = routerCall { api.restartDevice(); true }
+    suspend fun restartDevice(): Result<Boolean> {
+        rebootRecoveryToken = digestAuthInterceptor.beginRebootRecovery()
+        val result = try {
+            routerCall { api.restartDevice(); true }
+        } catch (error: CancellationException) {
+            finishRebootRecovery()
+            throw error
+        }
+        if (result.isFailure && !com.flymero.mifimanager.data.api.isUncertainWriteFailure(result.exceptionOrNull())) {
+            finishRebootRecovery()
+        }
+        return result
+    }
 
     suspend fun restoreFactory(): Result<Boolean> = routerCall { api.restoreFactory(); true }
 

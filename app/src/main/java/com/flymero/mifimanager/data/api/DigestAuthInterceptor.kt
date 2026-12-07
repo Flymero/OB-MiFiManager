@@ -22,6 +22,10 @@ class DigestAuthInterceptor(
     private var nonceCount: Int = 1
     private var sessionUsername: String = ""
     private var sessionVersion: Long = 0
+    private var nextRecoveryId = 0L
+    private var rebootRecoveryId: Long? = null
+    private var rebootRecoveryRequested = false
+    private var rebootRecoveries = 0
     private val _sessionExpired = MutableStateFlow(false)
     val sessionExpired: StateFlow<Boolean> = _sessionExpired
     private val _authenticated = MutableStateFlow(false)
@@ -29,6 +33,7 @@ class DigestAuthInterceptor(
 
     @Synchronized
     fun updateCredentials(username: String, password: String) {
+        resetRebootRecovery()
         sessionVersion++
         this.sessionUsername = username
         this.username = RouterProtocol.encodeCredential(username)
@@ -39,6 +44,7 @@ class DigestAuthInterceptor(
 
     @Synchronized
     fun clearCredentials() {
+        resetRebootRecovery()
         sessionVersion++
         this.username = ""
         this.password = ""
@@ -74,6 +80,61 @@ class DigestAuthInterceptor(
         if (expectedVersion != sessionVersion) return
         clearCredentials()
         _sessionExpired.value = true
+    }
+
+    /** Only a user-requested reboot may temporarily retain credentials after an auth rejection. */
+    @Synchronized
+    fun beginRebootRecovery(): Long? {
+        if (!_authenticated.value || username.isEmpty() || rebootRecoveryId != null) return null
+        return (++nextRecoveryId).also {
+            rebootRecoveryId = it
+            rebootRecoveryRequested = false
+            rebootRecoveries = 0
+        }
+    }
+
+    @Synchronized
+    fun endRebootRecovery(token: Long?) {
+        if (token != null && rebootRecoveryId == token) resetRebootRecovery()
+    }
+
+    private fun resetRebootRecovery() {
+        rebootRecoveryId = null
+        rebootRecoveryRequested = false
+        rebootRecoveries = 0
+    }
+
+    @Synchronized
+    fun handleAuthenticationFailure(expectedVersion: Long) {
+        if (expectedVersion != sessionVersion) return
+        if (rebootRecoveryId != null && rebootRecoveries < 3) {
+            rebootRecoveryRequested = true
+            nonce = "" // The router's pre-reboot nonce/session is no longer reusable.
+        } else invalidateSession(expectedVersion)
+    }
+
+    internal class RecoveryCredentials(
+        val token: Long, val version: Long, val encodedUsername: String, val encodedPassword: String
+    ) {
+        override fun toString() = "RecoveryCredentials(redacted)"
+    }
+
+    @Synchronized
+    internal fun rebootRecoveryCredentials(): RecoveryCredentials? {
+        val token = rebootRecoveryId ?: return null
+        if (!rebootRecoveryRequested || !_authenticated.value) return null
+        return RecoveryCredentials(token, sessionVersion, username, password)
+    }
+
+    @Synchronized
+    internal fun completeRebootRecovery(credentials: RecoveryCredentials, realm: String,
+        nonce: String, qop: String): Boolean {
+        if (rebootRecoveryId != credentials.token || sessionVersion != credentials.version) return false
+        sessionVersion++ // Late responses from before recovery cannot invalidate the recovered session.
+        updateNonce(realm, nonce, qop, nextNonceCount = 2)
+        rebootRecoveryRequested = false
+        rebootRecoveries++
+        return true // authenticated stays true; navigation and repository generation stay unchanged.
     }
 
     @Synchronized

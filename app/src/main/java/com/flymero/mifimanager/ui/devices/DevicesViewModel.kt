@@ -44,6 +44,7 @@ class DevicesViewModel @Inject constructor(
 
     init {
         repository.observeReadFailures(viewModelScope) { failed ->
+            if (failed.none { it in setOf("*", "getDeviceManagementInfo", "getWlanMacFiltersInfo") }) return@observeReadFailures
             var current = _state.value
             if ("*" in failed || "getDeviceManagementInfo" in failed) current = current.copy(
                 deviceInfo = DeviceManagementInfo(), devicesReady = false, isLoading = false)

@@ -78,6 +78,12 @@ fun DevicesScreen(
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var selectedDevice by remember { mutableStateOf<ClientDevice?>(null) }
+    val detailDevice = selectedDevice?.let { selected ->
+        state.deviceInfo.clientList.firstOrNull { it.mac.equals(selected.mac, ignoreCase = true) }
+    }?.takeIf { state.devicesReady }
+    LaunchedEffect(selectedDevice?.mac, detailDevice) {
+        if (selectedDevice != null && detailDevice == null) selectedDevice = null
+    }
     PageActivityEffect(key = selectedDevice?.mac) { viewModel.setActive(it, selectedDevice != null) }
     val pagerState = rememberPagerState(pageCount = { 4 })
     val scope = rememberCoroutineScope()
@@ -248,7 +254,7 @@ fun DevicesScreen(
     }
     }
 
-    selectedDevice?.let { selected -> allClients.firstOrNull { it.mac == selected.mac } }?.let { device ->
+    detailDevice?.let { device ->
         ModalBottomSheet(onDismissRequest = { selectedDevice = null }) {
             SheetSystemBarsEffect()
             DeviceTrafficDetailSheet(device = device, context = context)

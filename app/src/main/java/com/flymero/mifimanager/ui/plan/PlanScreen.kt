@@ -115,13 +115,15 @@ fun PlanScreen(viewModel: PlanViewModel = hiltViewModel()) {
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                LinearWavyProgressIndicator(
-                    progress = { plan.usagePercent() / 100f },
-                    amplitude = { 1f },
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.2f),
-                )
+                plan.usagePercent()?.let { percent ->
+                    LinearWavyProgressIndicator(
+                        progress = { percent / 100f },
+                        amplitude = { 1f },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.2f),
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(8.dp))
 
@@ -165,9 +167,9 @@ fun PlanScreen(viewModel: PlanViewModel = hiltViewModel()) {
                 InfoRow("总流量", plan.totalFormatted())
                 InfoRow("已使用", plan.usedFormatted())
                 InfoRow("剩余流量", plan.remainFormatted())
-                InfoRow("使用比例", "${plan.usagePercent().toInt()}%")
+                InfoRow("使用比例", plan.usagePercent()?.let { "${it.toInt()}%" } ?: "--")
                 InfoRow("到期时间", plan.expiretime)
-                InfoRow("账户余额", "¥${plan.balance}")
+                InfoRow("账户余额", plan.balanceFormatted())
                 InfoRow("实名状态", plan.realnameStatus)
                 InfoRow("支付方式", plan.paymentTypeText)
             }
@@ -201,7 +203,7 @@ fun PlanScreen(viewModel: PlanViewModel = hiltViewModel()) {
                             Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
                         }
                     )
-                    InfoRow("设备状态", if (equip.deviceStatus == 1) "在线" else "离线")
+                    InfoRow("设备状态", when (equip.deviceStatus) { 1 -> "在线"; 0 -> "离线"; else -> "--" })
                     InfoRow("上报时间", equip.reportTime)
                     InfoRow("热点名称", equip.hotspotName)
                     InfoRow("热点密码", equip.hotspotPassword)

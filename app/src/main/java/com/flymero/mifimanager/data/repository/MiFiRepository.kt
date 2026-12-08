@@ -756,40 +756,31 @@ class MiFiRepository @Inject constructor(
         PlanProvider("jingle", "晶乐", "http://cxhy.hengheiot.com")
     )
 
-    private var cachedPlanProviderRechargeNo: String? = null
-    private var cachedPlanProviderKey: String? = null
-
     private fun getCachedPlanProvider(rechargeNo: String): PlanProvider? {
-        if (cachedPlanProviderRechargeNo == rechargeNo) {
-            cachedPlanProviderKey?.let { key -> return planProviders.firstOrNull { it.key == key } }
-        }
-
         val prefs = dataStore.context.getSharedPreferences("mifi_prefs", android.content.Context.MODE_PRIVATE)
         val savedRechargeNo = prefs.getString("plan_provider_recharge_no", null)
         val savedKey = prefs.getString("plan_provider_key", null)
         if (savedRechargeNo == rechargeNo && savedKey != null) {
-            cachedPlanProviderRechargeNo = savedRechargeNo
-            cachedPlanProviderKey = savedKey
             return planProviders.firstOrNull { it.key == savedKey }
         }
 
-        val legacyUrl = prefs.getString("plan_api_url", null)
-        return legacyUrl?.let { url ->
-            planProviders.firstOrNull { provider ->
-                url.contains(provider.baseUrl.removePrefix("http://").removePrefix("https://")) ||
-                    (provider.key == "xuanxiao" && url.contains("bcdc.ruijiadashop.cn"))
-            }
+        // A legacy URL has no query-number binding and cannot identify this number's provider.
+        return null
+    }
+
+    private fun requirePlanIdentity(rechargeNo: String, requestGeneration: Long) {
+        if (requestGeneration != sessionGeneration || rechargeNo != dataStore.getRechargeNo()) {
+            throw CancellationException("Plan identity changed")
         }
     }
 
-    private fun savePlanProvider(rechargeNo: String, provider: PlanProvider) {
-        cachedPlanProviderRechargeNo = rechargeNo
-        cachedPlanProviderKey = provider.key
+    private fun savePlanProvider(rechargeNo: String, provider: PlanProvider, requestGeneration: Long) = synchronized(dataStore) {
+        requirePlanIdentity(rechargeNo, requestGeneration)
         dataStore.context.getSharedPreferences("mifi_prefs", android.content.Context.MODE_PRIVATE)
             .edit()
             .putString("plan_provider_recharge_no", rechargeNo)
             .putString("plan_provider_key", provider.key)
-            .putString("plan_api_url", provider.loginCardUrl)
+            .remove("plan_api_url")
             .apply()
     }
 
@@ -807,7 +798,7 @@ class MiFiRepository @Inject constructor(
             .toRequestBody("application/json".toMediaType())
 
     private fun orderListBody(rechargeNo: String): okhttp3.RequestBody =
-        gson.toJson(mapOf("dev_no" to rechargeNo))
+        gson.toJson(PlanRequestSigning.orderParameters(rechargeNo))
             .toRequestBody("application/json".toMediaType())
 
     private suspend fun makePlanRequest(url: String, body: okhttp3.RequestBody): String {
@@ -846,26 +837,30 @@ class MiFiRepository @Inject constructor(
 
     private suspend fun requestPlanInfo(provider: PlanProvider, rechargeNo: String): PlanLoginResponse {
         val json = makePlanRequest(provider.loginCardUrl, planLoginBody(rechargeNo))
-        return gson.fromJson(json, PlanLoginResponse::class.java)
-            ?: PlanLoginResponse(code = 0, msg = "套餐服务返回为空")
+        return PlanResponseParser.plan(json)
     }
 
     private suspend fun requestOrderList(provider: PlanProvider, rechargeNo: String): OrderListResponse {
         val json = makePlanRequest(provider.orderListUrl, orderListBody(rechargeNo))
-        return gson.fromJson(json, OrderListResponse::class.java)
-            ?: OrderListResponse(code = 0, msg = "订单服务返回为空")
+        return PlanResponseParser.orders(json)
     }
 
-    private suspend fun discoverPlanProvider(rechargeNo: String): PlanProviderDiscovery {
+    private suspend fun discoverPlanProvider(rechargeNo: String, requestGeneration: Long): PlanProviderDiscovery {
         var hasServiceResponse = false
 
         candidatePlanProviders(rechargeNo).forEach { provider ->
+            currentCoroutineContext().ensureActive()
+            requirePlanIdentity(rechargeNo, requestGeneration)
             val response = try { requestPlanInfo(provider, rechargeNo) }
                 catch (e: CancellationException) { throw e } catch (e: Exception) { null }
                 ?: return@forEach
             hasServiceResponse = true
-            if (response.isSuccess) {
-                savePlanProvider(rechargeNo, provider)
+            currentCoroutineContext().ensureActive()
+            requirePlanIdentity(rechargeNo, requestGeneration)
+            val echoedNumber = response.data?.equipment?.devNo?.trim().orEmpty()
+            if (response.isSuccess && response.data != null &&
+                (echoedNumber.isEmpty() || echoedNumber == rechargeNo)) {
+                savePlanProvider(rechargeNo, provider, requestGeneration)
                 return PlanProviderDiscovery(provider, response)
             }
         }
@@ -882,9 +877,10 @@ class MiFiRepository @Inject constructor(
 
     private suspend fun queryPlanInfo(): Result<PlanLoginResponse> = withContext(Dispatchers.IO) {
         try {
+            val requestGeneration = sessionGeneration
             val rechargeNo = dataStore.getRechargeNo()
             if (rechargeNo.isEmpty()) return@withContext Result.failure(Exception("未设置充值号"))
-            Result.success(discoverPlanProvider(rechargeNo).response)
+            Result.success(discoverPlanProvider(rechargeNo, requestGeneration).response)
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             Result.failure(e)
         }
@@ -892,6 +888,7 @@ class MiFiRepository @Inject constructor(
 
     suspend fun getOrderList(): Result<OrderListResponse> = withContext(Dispatchers.IO) {
         try {
+            val requestGeneration = sessionGeneration
             val rechargeNo = dataStore.getRechargeNo()
             if (rechargeNo.isEmpty()) return@withContext Result.failure(Exception("未设置充值号"))
             val provider = getCachedPlanProvider(rechargeNo)
@@ -900,7 +897,10 @@ class MiFiRepository @Inject constructor(
                     OrderListResponse(code = 0, msg = "请先刷新首页套餐")
                 )
             }
-            Result.success(requestOrderList(provider, rechargeNo))
+            val response = requestOrderList(provider, rechargeNo)
+            currentCoroutineContext().ensureActive()
+            requirePlanIdentity(rechargeNo, requestGeneration)
+            Result.success(response)
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
             Result.failure(e)
         }

@@ -14,7 +14,7 @@ data class OrderItem(
     @SerializedName("order_no") val orderNo: String = "",
     @SerializedName("package_name") val packageName: String = "",
     @SerializedName("show_name") val showName: String = "",
-    @SerializedName("amount") val amount: String = "0",
+    @SerializedName("amount") val amount: String? = null,
     @SerializedName("state") val state: String = "",
     @SerializedName("pay_type") val payType: String = "",
     @SerializedName("type_name") val typeName: String = "",
@@ -24,6 +24,10 @@ data class OrderItem(
     @SerializedName("paytime_text") val payTime: String = "",
     @SerializedName("createtime_text") val createTime: String = ""
 ) {
+    fun amountFormatted(): String = amount?.trim()
+        ?.takeIf { it.toDoubleOrNull()?.isFinite() == true }
+        ?.let { "¥$it" } ?: "--"
+
     fun displayTime(): String = payTime.ifBlank { createTime }
 
     fun statusText(): String = when (state) {

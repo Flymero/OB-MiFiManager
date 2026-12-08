@@ -48,8 +48,21 @@ jobs:
           name: MiFiManager-${{ github.ref_name }}
           path: release/*.apk
 
-      - name: Create GitHub Release
+      - name: Check for an existing release
         if: startsWith(github.ref, 'refs/tags/v')
+        id: existing_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" --jq '.[].tag_name' > "${RUNNER_TEMP}/mifi-release-tags"
+          if grep -Fxq -- "$GITHUB_REF_NAME" "${RUNNER_TEMP}/mifi-release-tags"; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') && steps.existing_release.outputs.exists != 'true'
         uses: softprops/action-gh-release@v2
         with:
           name: MiFi Manager ${{ github.ref_name }}

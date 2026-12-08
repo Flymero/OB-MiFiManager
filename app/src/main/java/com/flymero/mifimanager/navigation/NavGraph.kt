@@ -105,6 +105,9 @@ fun MiFiNavHost() {
     LaunchedEffect(authenticated, sessionExpired, currentBaseRoute) {
         // Restored navigation state after process death is not proof of authentication.
         if (!authenticated && currentBaseRoute != null && !isLoginRoute) {
+            // Saved bottom-tab stacks retain their ViewModels; they belong to the old login.
+            bottomNavItems.forEach { navController.clearBackStack(it.route) }
+            navController.clearBackStack(AUTH_ROUTE)
             navController.navigate("login?fromLogout=$sessionExpired") {
                 popUpTo(0) { inclusive = true }
                 launchSingleTop = true
@@ -246,6 +249,8 @@ fun MiFiNavHost() {
                         LoginScreen(
                             fromLogout = fromLogout,
                             onLoginSuccess = {
+                                bottomNavItems.forEach { navController.clearBackStack(it.route) }
+                                navController.clearBackStack(AUTH_ROUTE)
                                 if (sessionViewModel.authenticated.value) navController.navigate("dashboard") {
                                     popUpTo(0) { inclusive = true }
                                     launchSingleTop = true

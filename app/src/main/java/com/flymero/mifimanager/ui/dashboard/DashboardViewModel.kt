@@ -17,6 +17,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -25,6 +26,7 @@ data class DashboardState(
     val homepageInfo: HomepageInfo = HomepageInfo(),
     val statisticsInfo: StatisticsInfo = StatisticsInfo(),
     val planInfo: PlanInfo? = null,
+    val planUpdatedAtMillis: Long? = null,
     val engineeringInfo: EngineeringInfo = EngineeringInfo(),
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
@@ -97,12 +99,12 @@ class DashboardViewModel @Inject constructor(
     private var active = false
     private val polling = mutableListOf<Job>()
     private var manual: Job? = null
-    private var planRequest: Job? = null
     private var ordersRevision = -1L
     private var ordersLoaded = false
     private var orderRequest: Job? = null
     private var orderPolling: Job? = null
     private var ordersLoadedAt = 0L
+    private var ordersRechargeNo: String? = null
     private var ordersVisible = false
     private var orderToken = 0L
 
@@ -132,11 +134,12 @@ class DashboardViewModel @Inject constructor(
                     _state.value = _state.value.copy(orderList = emptyList(), isOrderLoading = false, orderError = null)
                     if (ordersVisible) setOrdersVisible(true)
                 }
-                _state.value = _state.value.copy(planInfo = plan.info, isPlanRefreshing = plan.refreshing,
+                _state.value = _state.value.copy(planInfo = plan.info, planUpdatedAtMillis = plan.updatedAtMillis,
+                    isPlanRefreshing = plan.refreshing,
                     showPlanHint = plan.info != null && !dataStore.hasSeenPlanUsageHint())
             }
         }
-        planRequest = viewModelScope.launch { repository.ensurePlanInfo() }
+        viewModelScope.launch { repository.ensurePlanInfo() }
     }
 
     fun setActive(value: Boolean) {
@@ -190,7 +193,8 @@ class DashboardViewModel @Inject constructor(
                 }
             }
         }
-        if (planRequest?.isActive != true) planRequest = viewModelScope.launch { repository.getPlanInfo() }
+        // The store joins an existing query and still invalidates orders for this manual pull.
+        viewModelScope.launch { repository.getPlanInfo() }
         // The local refresh indicator and external plan progress finish independently.
     }
 
@@ -361,6 +365,10 @@ class DashboardViewModel @Inject constructor(
         orderRequest?.cancel()
         _state.value = _state.value.copy(isOrderLoading = false)
         if (!visible) return
+        if (ordersRechargeNo != dataStore.getRechargeNo()) {
+            ordersLoaded = false
+            _state.value = _state.value.copy(orderList = emptyList(), orderError = null)
+        }
         orderPolling = viewModelScope.launch {
             while (isActive) {
                 val age = repository.readClock() - ordersLoadedAt
@@ -375,18 +383,25 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun fetchOrders() {
-        if (!ordersVisible || (ordersLoaded && repository.readClock() - ordersLoadedAt < 60_000) || _state.value.isOrderLoading) return
+        val rechargeNo = dataStore.getRechargeNo()
+        if (!ordersVisible || (ordersLoaded && ordersRechargeNo == rechargeNo && repository.readClock() - ordersLoadedAt < 60_000) || _state.value.isOrderLoading) return
         val token = ++orderToken
         val revision = ordersRevision
         val generation = repository.generation
         _state.value = _state.value.copy(isOrderLoading = true, orderError = null)
         orderRequest = viewModelScope.launch {
           try {
+            // A concurrent home refresh may discover a different provider for this number.
+            repository.planState.first { !it.refreshing }
+            if (token != orderToken || revision != repository.planState.value.ordersRevision ||
+                generation != repository.generation || rechargeNo != dataStore.getRechargeNo()) return@launch
             val result = repository.getOrderList()
-            if (token != orderToken || revision != repository.planState.value.ordersRevision || generation != repository.generation) return@launch
+            if (token != orderToken || revision != repository.planState.value.ordersRevision ||
+                generation != repository.generation || rechargeNo != dataStore.getRechargeNo()) return@launch
             if (result.isSuccess && result.getOrNull()?.isSuccess == true) {
                 ordersLoaded = true
                 ordersLoadedAt = repository.readClock()
+                ordersRechargeNo = rechargeNo
                 _state.value = _state.value.copy(
                     orderList = result.getOrNull()?.data ?: emptyList(),
                     isOrderLoading = false

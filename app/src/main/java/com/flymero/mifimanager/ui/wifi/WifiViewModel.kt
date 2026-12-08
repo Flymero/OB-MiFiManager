@@ -73,6 +73,7 @@ class WifiViewModel @Inject constructor(private val repository: MiFiRepository) 
     private var stateDataVersion = repository.localDataVersion
     init {
         repository.observeReadFailures(viewModelScope) { failed ->
+            if (failed.none { it in setOf("*", "getWlanInfo", "getWlanSecurityInfo", "getWlanWpsInfo") }) return@observeReadFailures
             val all = "*" in failed
             var current = _state.value
             if (all || "getWlanInfo" in failed) current = current.copy(wlanInfo = WlanInfo(), wlanReady = false)

@@ -89,6 +89,8 @@ class RouterResponseTest {
         assertFalse(RouterProtocol.hasExpectedReadFields("json_device_management_info", """{"client_list":null,"known_devices_list":[]}"""))
         assertFalse(RouterProtocol.hasExpectedReadFields("json_wan_pdp_context_info", """{"pdp_context_list":{}}"""))
         assertFalse(RouterProtocol.hasExpectedReadFields("json_wlan_info", "[]"))
+        assertFalse(RouterProtocol.hasExpectedReadFields("json_device_management_info", """{"client_list":[null],"known_devices_list":[]}"""))
+        assertFalse(RouterProtocol.hasExpectedReadFields("json_wan_pdp_context_info", """{"pdp_context_list":[42]}"""))
     }
 
     @Test fun lateFailureOfPreviousSessionCannotLogOutNewSession() {

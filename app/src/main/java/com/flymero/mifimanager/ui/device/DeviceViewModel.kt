@@ -212,6 +212,8 @@ class DeviceViewModel @Inject constructor(
         val results = listOf("设备信息" to home, "移动网络" to wan, "DHCP" to dhcp,
             "APN" to apn, "SIM" to sim, "固件" to firmware, "MAC 过滤" to mac)
         val failed = results.filter { it.second.isFailure }.map { it.first }
+        readErrors.clear()
+        readErrors.addAll(failed)
         val reachable = results.any { it.second.isSuccess }
         if (!reachable) repository.invalidateLocalData()
         stateDataVersion = repository.localDataVersion
@@ -483,7 +485,7 @@ class DeviceViewModel @Inject constructor(
 
     fun setDefaultApn(profileName: String) = perform("切换 APN", _state.value.apnReady, affectsConnection = true,
         write = { repository.setDefaultApn(_state.value.apnInfo, profileName) }, verify = {
-            confirmApn { it.profileList.any { profile -> profile.profileName == profileName && profile.isDefault() } }
+            confirmApn { it.profileList.any { profile -> profile.profileName == profileName && profile.isEnabled() } }
         })
 
     fun deleteApnProfile(profileName: String) = perform("删除 APN", _state.value.apnReady,

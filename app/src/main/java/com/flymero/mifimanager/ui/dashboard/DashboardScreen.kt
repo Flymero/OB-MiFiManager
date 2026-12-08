@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -474,6 +475,7 @@ private fun PackageDetailBottomSheet(
             } else if (plan != null) {
                 PackageDetailSheet(
                     plan = plan,
+                    updatedAtMillis = state.planUpdatedAtMillis,
                     context = context,
                     listState = planDetailListState,
                     onClose = closeSheet,
@@ -1296,12 +1298,14 @@ private fun PlanUsageDashboardCard(
                 }
             }
         }
-        LinearProgressIndicator(
-            progress = { plan.usagePercent() / 100f },
-            modifier = Modifier.fillMaxWidth(),
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.outlineVariant
-        )
+        plan.usagePercent()?.let { percent ->
+            LinearProgressIndicator(
+                progress = { percent / 100f },
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.outlineVariant
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1711,6 +1715,7 @@ private fun SimStatusRow(sim: PlanSimCard) {
 @Composable
 private fun PackageDetailSheet(
     plan: PlanInfo,
+    updatedAtMillis: Long?,
     context: Context,
     listState: LazyListState,
     onClose: () -> Unit,
@@ -1723,7 +1728,7 @@ private fun PackageDetailSheet(
         dailyBudget?.let { add("预计每日可用" to it) }
     }
     val planRows = buildList {
-        plan.balance.takeIf { it.isNotBlank() }?.let { add("账户余额" to "¥$it") }
+        add("账户余额" to plan.balanceFormatted())
         plan.operator.takeIf { it.isNotBlank() }?.let { add("运营商" to formatCarrierName(it)) }
         plan.realnameStatus.takeIf { it.isNotBlank() }?.let { add("实名状态" to it) }
         plan.paymentTypeText.takeIf { it.isNotBlank() }?.let { add("支付方式" to it) }
@@ -1732,7 +1737,7 @@ private fun PackageDetailSheet(
     val rechargeNo = equipment?.devNo?.takeIf { it.isNotBlank() }
     val equipmentRows = equipment?.let {
         buildList {
-            add("设备状态" to if (it.deviceStatus == 1) "在线" else "离线")
+            add("设备状态" to when (it.deviceStatus) { 1 -> "在线"; 0 -> "离线"; else -> "--" })
             it.hotspotName.takeIf { name -> name.isNotBlank() }?.let { name -> add("热点名称" to name) }
         }
     }.orEmpty()
@@ -1778,7 +1783,7 @@ private fun PackageDetailSheet(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "${"%.2f".format(plan.usagePercent())}%",
+                                text = plan.usagePercent()?.let { "${"%.2f".format(it)}%" } ?: "--",
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
@@ -1801,13 +1806,15 @@ private fun PackageDetailSheet(
                             )
                         }
                     }
-                    LinearWavyProgressIndicator(
-                        progress = { plan.usagePercent() / 100f },
-                        amplitude = { 1f },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.outlineVariant
-                    )
+                    plan.usagePercent()?.let { percent ->
+                        LinearWavyProgressIndicator(
+                            progress = { percent / 100f },
+                            amplitude = { 1f },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.outlineVariant
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -1911,6 +1918,22 @@ private fun PackageDetailSheet(
             }
         }
 
+        updatedAtMillis?.let { timestamp ->
+            item(key = "updated-at") {
+                val formatted = remember(timestamp) {
+                    java.time.Instant.ofEpochMilli(timestamp)
+                        .atZone(java.time.ZoneId.systemDefault())
+                        .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                }
+                Text(
+                    text = "套餐数据更新于 $formatted",
+                    modifier = Modifier.fillMaxWidth(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
         item(key = "actions") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(
@@ -1954,8 +1977,9 @@ private fun PlanInfo.daysUntilExpire(): Int? {
 
 private fun PlanInfo.dailyBudget(): String? {
     val days = daysUntilExpire() ?: return null
+    val remaining = remainAmountSafe() ?: return null
     if (days == 0) return remainFormatted()
-    val remainPerDayMb = remainAmountSafe() / days
+    val remainPerDayMb = remaining / days
     return when {
         remainPerDayMb >= 1024 -> "%.2f GB/天".format(remainPerDayMb / 1024)
         else -> "%.0f MB/天".format(ceil(remainPerDayMb))
@@ -2002,7 +2026,7 @@ private fun OrderHistorySheet(
             when {
                 isLoading -> MiFiLoadingIndicator()
                 error != null -> Text(
-                    text = "--",
+                    text = "订单暂时无法加载，请稍后重试",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -2018,7 +2042,7 @@ private fun OrderHistorySheet(
                         state = listState,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(visibleOrders, key = { it.orderNo }) { order ->
+                        itemsIndexed(visibleOrders, key = { index, order -> "$index:${order.orderNo}" }) { _, order ->
                             OrderItemCard(order)
                         }
                         if (displayCount < orders.size) {
@@ -2082,7 +2106,7 @@ private fun OrderItemCard(order: OrderItem) {
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = "¥${order.amount}",
+                    text = order.amountFormatted(),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary

@@ -42,7 +42,7 @@ class RefreshCoordinatorTest {
         assertEquals("new", manual.await().getOrThrow().data!!.packageName)
         assertEquals(1, count)
         assertFalse(store.state.value.refreshing)
-        assertEquals(1L, store.state.value.ordersRevision)
+        assertEquals(2L, store.state.value.ordersRevision) // Identity initialization + manual pull.
     }
 
     @Test fun cancellingQueryClearsRefreshIndicator() = runTest {
@@ -96,7 +96,48 @@ class RefreshCoordinatorTest {
         response = Result.success(PlanLoginResponse(1))
         store.load(manual = true)
         assertNull(store.state.value.info)
-        assertEquals(2L, store.state.value.ordersRevision)
+        assertEquals(3L, store.state.value.ordersRevision)
+    }
+
+    @Test fun timestampTracksSuccessfulCompletionAndClearsOnFailureOrIdentityReset() = runTest {
+        var clock = 1_000L
+        var response = Result.success(PlanLoginResponse(1, data = PlanInfo()))
+        val store = SharedPlanStore(backgroundScope, { "a" }, { clock }) { delay(100); response }
+        val request = async { store.load() }; runCurrent()
+        assertNull(store.state.value.updatedAtMillis)
+        clock = 2_000L
+        request.await()
+        assertEquals(2_000L, store.state.value.updatedAtMillis)
+        clock = 3_000L
+        store.load()
+        assertEquals(2_000L, store.state.value.updatedAtMillis)
+        store.load(manual = true)
+        assertEquals(3_000L, store.state.value.updatedAtMillis)
+        response = Result.failure(IllegalStateException("offline"))
+        store.load(manual = true)
+        assertNull(store.state.value.info)
+        assertNull(store.state.value.updatedAtMillis)
+        response = Result.success(PlanLoginResponse(1, data = PlanInfo()))
+        store.load(manual = true)
+        val revision = store.state.value.ordersRevision
+        store.reset()
+        assertNull(store.state.value.updatedAtMillis)
+        assertTrue(store.state.value.ordersRevision > revision)
+    }
+
+    @Test fun changingIdentityDuringRequestDiscardsReplyWithoutAnotherLoad() = runTest {
+        var key = "old"
+        val store = SharedPlanStore(backgroundScope, { key }) {
+            delay(100)
+            Result.success(PlanLoginResponse(1, data = PlanInfo(packageName = "old")))
+        }
+        val request = async { store.load() }; runCurrent()
+        key = "new"
+        advanceTimeBy(101); runCurrent()
+        assertTrue(request.isCancelled)
+        assertNull(store.state.value.info)
+        assertNull(store.state.value.updatedAtMillis)
+        assertFalse(store.state.value.refreshing)
     }
 
     @Test fun blankIdentityDoesNotConsumeAutomaticAttempt() = runTest {
@@ -120,6 +161,20 @@ class RefreshCoordinatorTest {
         advanceTimeBy(10_000); runCurrent()
         assertEquals(OperationPhase.Confirmed, tracker.state.value.phase)
         assertEquals(1, writes)
+    }
+
+    @Test fun explicitlyRejectedWriteCannotBecomeConfirmedOnLaterRefresh() = runTest {
+        val foreground = MutableStateFlow(true)
+        val tracker = OperationTracker(backgroundScope, foreground)
+        var checks = 0
+        tracker.start("rejected", 10_000, { false }, { checks++; true })
+        runCurrent()
+        assertEquals(OperationPhase.Failed, tracker.state.value.phase)
+        tracker.recheck()
+        foreground.value = false; runCurrent()
+        foreground.value = true; runCurrent()
+        assertEquals(0, checks)
+        assertEquals(OperationPhase.Failed, tracker.state.value.phase)
     }
 
     @Test fun timeoutIncludesBackgroundAndDoesNotRepeatWrite() = runTest {

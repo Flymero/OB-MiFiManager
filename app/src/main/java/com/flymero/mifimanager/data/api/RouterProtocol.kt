@@ -38,7 +38,8 @@ object RouterProtocol {
         return fields.all { key ->
             val value = json.asJsonObject.get(key)
             value != null && !value.isJsonNull &&
-                if (key.endsWith("_list")) value.isJsonArray else value.isJsonPrimitive
+                if (key.endsWith("_list")) value.isJsonArray && value.asJsonArray.all { it.isJsonObject }
+                else value.isJsonPrimitive
         }
     }
 

@@ -93,9 +93,10 @@ class RouterStateTest {
         }
     } as MiFiApi
     private var externalReply: () -> String = { throw java.io.IOException("No external response configured") }
+    private var externalRequestReply: ((okhttp3.Request) -> String)? = null
     private val repository = MiFiRepository(api, auth, OkHttpClient.Builder().addInterceptor { chain ->
         Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-            .body(externalReply().toResponseBody("application/json".toMediaType())).build()
+            .body((externalRequestReply?.invoke(chain.request()) ?: externalReply()).toResponseBody("application/json".toMediaType())).build()
     }.build(), dataStore)
 
     @Before fun setUp() { Dispatchers.setMain(dispatcher); repository.readClock = { dispatcher.scheduler.currentTime } }
@@ -394,6 +395,87 @@ class RouterStateTest {
         replies["setWlanMacFilters"] = { ApiResult("success") }
         replies["setSimConfig"] = { ApiResult("success") }
         return retain(DeviceViewModel(repository, dataStore, GlobalMessageBus())).also { it.setActive(true) }
+    }
+
+    @Test fun unrelatedReadFailureDoesNotPoisonOtherPageErrors() = runViewModelTest {
+        val wifi = retain(WifiViewModel(repository)).also { it.setActive(true) }
+        val devices = retain(DevicesViewModel(repository, GlobalMessageBus())).also { it.setActive(true) }
+        val signal = retain(SignalViewModel(repository)).also { it.setActive(true) }
+        runCurrent()
+        replies["getDhcpInfo"] = { throw IllegalStateException("Synthetic DHCP response error") }
+        repository.getDhcpInfo(); runCurrent()
+        assertNull(wifi.state.value.error)
+        assertNull(devices.state.value.error)
+        assertNull(signal.state.value.error)
+        assertTrue(wifi.state.value.canEditSecurity)
+        assertTrue(devices.state.value.devicesReady)
+    }
+
+    @Test fun removedDashboardCardsStayRemovedAfterViewModelRecreation() = runViewModelTest {
+        val first = retain(DashboardViewModel(repository, dataStore, GlobalMessageBus()))
+        first.removeDashboardCard(com.flymero.mifimanager.ui.dashboard.DashboardCardType.TrafficStats)
+        first.removeDashboardCard(com.flymero.mifimanager.ui.dashboard.DashboardCardType.NetworkConnection)
+        val saved = first.state.value.dashboardCards
+        val second = retain(DashboardViewModel(repository, dataStore, GlobalMessageBus()))
+        assertEquals(saved, second.state.value.dashboardCards)
+        second.resetDashboardCards()
+        assertEquals(com.flymero.mifimanager.ui.dashboard.DashboardCardType.defaultOrder, second.state.value.dashboardCards)
+    }
+
+    @Test fun engineeringSuccessDoesNotHidePdpFailure() = runViewModelTest {
+        replies["getWanPdpContextInfo"] = { throw IllegalStateException("Synthetic PDP failure") }
+        val signal = retain(SignalViewModel(repository)).also { it.setActive(true) }
+        runCurrent()
+        assertNotNull(signal.state.value.error)
+        advanceTimeBy(3_000); runCurrent()
+        assertNotNull(signal.state.value.error)
+        replies["getWanPdpContextInfo"] = { WanPdpContextInfo() }
+        repository.getWanPdpContextInfo(); runCurrent()
+        assertNull(signal.state.value.error)
+    }
+
+    @Test fun successfulSettingsBatchClearsOldErrorsBeforeOpeningAnotherSheet() = runViewModelTest {
+        val vm = readyDevice()
+        replies["getDhcpInfo"] = { throw IllegalStateException("Synthetic DHCP failure") }
+        runCurrent()
+        assertNotNull(vm.state.value.readError)
+        vm.setActive(false)
+        replies["getDhcpInfo"] = { DhcpInfo(ip = "192.168.1.1") }
+        vm.refresh(); runCurrent()
+        assertNull(vm.state.value.readError)
+        vm.setActive(true, "SIM"); runCurrent()
+        assertNull(vm.state.value.readError)
+    }
+
+    @Test fun switchingApnConfirmsEnableFlagInsteadOfFactoryDefaultFlag() = runViewModelTest {
+        val vm = readyDevice()
+        val factory = ApnProfile(profileName = "PDN1", enable = "1", default = "1")
+        val custom = ApnProfile(profileName = "CUSTOM", enable = "0", default = "0")
+        replies["getApnProfileInfo"] = { ApnProfileInfo(profileList = listOf(factory, custom)) }
+        replies["setWan"] = {
+            replies["getApnProfileInfo"] = {
+                ApnProfileInfo(profileList = listOf(factory.copy(enable = "0"), custom.copy(enable = "1")))
+            }
+            ApiResult("success")
+        }
+        runCurrent()
+        vm.setDefaultApn("CUSTOM"); runCurrent()
+        assertEquals(com.flymero.mifimanager.data.repository.OperationPhase.Confirmed, vm.state.value.operationPhase)
+        assertFalse(vm.state.value.operationInProgress)
+        assertFalse(repository.mutationBusy)
+        assertEquals(1, calls.count { it == "setWan" })
+    }
+
+    @Test fun factoryDefaultFlagDoesNotConfirmApnThatIsStillDisabled() = runViewModelTest {
+        val vm = readyDevice()
+        replies["getApnProfileInfo"] = {
+            ApnProfileInfo(profileList = listOf(ApnProfile(profileName = "PDN1", enable = "0", default = "1")))
+        }
+        replies["setWan"] = { ApiResult("success") }
+        runCurrent()
+        vm.setDefaultApn("PDN1"); runCurrent()
+        assertTrue(vm.state.value.operationInProgress)
+        assertEquals(1, calls.count { it == "setWan" })
     }
 
     @Test fun partialReadFailureOnlyDisablesAffectedDeviceSettings() = runViewModelTest {
@@ -821,7 +903,9 @@ class RouterStateTest {
     @Test fun slowAndFailedExternalPlanCannotHoldPullAnimationOrLocalPolling() = runViewModelTest {
         val requested = CountDownLatch(1)
         val release = CountDownLatch(1)
+        val externalCalls = java.util.concurrent.atomic.AtomicInteger()
         externalReply = {
+            externalCalls.incrementAndGet()
             requested.countDown()
             check(release.await(5, TimeUnit.SECONDS))
             """{"code":1,"data":{"packageName":"Fresh plan"}}"""
@@ -834,7 +918,10 @@ class RouterStateTest {
             vm.setActive(true); runCurrent()
             assertTrue(withContext(Dispatchers.IO) { requested.await(5, TimeUnit.SECONDS) })
             runCurrent()
+            val ordersRevision = repository.planState.value.ordersRevision
             vm.refresh(); runCurrent()
+            assertEquals(ordersRevision + 1, repository.planState.value.ordersRevision)
+            assertEquals(1, externalCalls.get())
             assertFalse(vm.state.value.isRefreshing)
             assertTrue(vm.state.value.isPlanRefreshing)
             assertEquals(DashboardConnectionStatus.Connected, vm.state.value.connectionStatus)
@@ -845,9 +932,11 @@ class RouterStateTest {
         } finally { release.countDown() }
         repository.ensurePlanInfo(); runCurrent()
         assertEquals("Fresh plan", vm.state.value.planInfo?.packageName)
+        assertNotNull(vm.state.value.planUpdatedAtMillis)
         externalReply = { throw java.io.IOException("external provider offline") }
         repository.getPlanInfo(); runCurrent()
         assertNull(vm.state.value.planInfo)
+        assertNull(vm.state.value.planUpdatedAtMillis)
         assertEquals(DashboardConnectionStatus.Connected, vm.state.value.connectionStatus)
         assertEquals("cellular", vm.state.value.homepageInfo.connectDisconnect)
     }
@@ -962,6 +1051,92 @@ class RouterStateTest {
         vm.refresh(); runCurrent(); repository.ensurePlanInfo(); runCurrent()
         assertEquals(6, externalCalls.get())
         assertEquals("New plan", vm.state.value.planInfo?.packageName)
+    }
+
+    private fun TestScope.awaitOrderRead(vm: DashboardViewModel) {
+        repeat(500) {
+            runCurrent()
+            if (!vm.state.value.isOrderLoading) return
+            Thread.sleep(10)
+        }
+        error("Synthetic order read did not complete")
+    }
+
+    @Test fun homePullInvalidatesUnexpiredOrdersButWaitsUntilTheyAreOpened() = runViewModelTest {
+        val plans = java.util.concurrent.atomic.AtomicInteger()
+        val orders = java.util.concurrent.atomic.AtomicInteger()
+        externalRequestReply = { request ->
+            if (request.url.encodedPath.endsWith("loginCard")) {
+                plans.incrementAndGet()
+                """{"code":1,"data":{"packageName":"Test plan"}}"""
+            } else {
+                orders.incrementAndGet()
+                """{"code":1,"data":[{"order_no":"synthetic-order"}]}"""
+            }
+        }
+        dataStore.saveRechargeNo("synthetic")
+        replies["getHomepageInfo"] = { HomepageInfo() }
+        replies["getStatisticsInfo"] = { StatisticsInfo() }
+        val vm = retain(DashboardViewModel(repository, dataStore, GlobalMessageBus()))
+        repository.ensurePlanInfo(); runCurrent()
+        vm.setOrdersVisible(true); awaitOrderRead(vm)
+        vm.setOrdersVisible(false)
+        assertEquals(1, orders.get())
+        vm.refresh(); runCurrent(); repository.ensurePlanInfo(); runCurrent()
+        assertEquals(2, plans.get())
+        assertEquals(1, orders.get())
+        assertTrue(vm.state.value.orderList.isEmpty())
+        vm.setOrdersVisible(true); awaitOrderRead(vm)
+        assertEquals(2, orders.get())
+    }
+
+    @Test fun numberChangeCannotReuseUnexpiredOrdersInTheSameViewModel() = runViewModelTest {
+        externalRequestReply = { request ->
+            if (request.url.encodedPath.endsWith("loginCard")) {
+                """{"code":1,"data":{"packageName":"Test plan"}}"""
+            } else """{"code":1,"data":[{"order_no":"synthetic-old-order"}]}"""
+        }
+        dataStore.saveRechargeNo("test-device-001")
+        val vm = retain(DashboardViewModel(repository, dataStore, GlobalMessageBus()))
+        repository.ensurePlanInfo(); runCurrent()
+        vm.setOrdersVisible(true); awaitOrderRead(vm)
+        assertEquals("synthetic-old-order", vm.state.value.orderList.single().orderNo)
+        vm.setOrdersVisible(false)
+        dataStore.saveRechargeNo("test-device-002")
+        vm.setOrdersVisible(true); awaitOrderRead(vm)
+        assertTrue(vm.state.value.orderList.isEmpty())
+        assertNotNull(vm.state.value.orderError)
+    }
+
+    @Test fun ordersWaitForInFlightProviderDiscoveryAndUseItsResult() = runViewModelTest {
+        val requested = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val orderHosts = java.util.concurrent.CopyOnWriteArrayList<String>()
+        externalRequestReply = { request ->
+            if (request.url.encodedPath.endsWith("loginCard")) {
+                if (request.url.host == "gdey.ruijiadashop.cn") {
+                    requested.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                    """{"code":0,"msg":"not found"}"""
+                } else """{"code":1,"data":{"packageName":"Test plan"}}"""
+            } else {
+                orderHosts += request.url.host
+                """{"code":1,"data":[]}"""
+            }
+        }
+        dataStore.saveRechargeNo("synthetic")
+        context.getSharedPreferences("mifi_prefs", Context.MODE_PRIVATE).edit()
+            .putString("plan_provider_recharge_no", "synthetic").putString("plan_provider_key", "xuanxiao").apply()
+        val vm = retain(DashboardViewModel(repository, dataStore, GlobalMessageBus()))
+        try {
+            runCurrent()
+            assertTrue(withContext(Dispatchers.IO) { requested.await(5, TimeUnit.SECONDS) })
+            vm.setOrdersVisible(true); runCurrent()
+            assertTrue(vm.state.value.isOrderLoading)
+            assertTrue(orderHosts.isEmpty())
+        } finally { release.countDown() }
+        repository.ensurePlanInfo(); runCurrent(); awaitOrderRead(vm)
+        assertEquals(listOf("pddwifi.gzkpiot.com"), orderHosts)
     }
 
     @Test fun carrierEnrichmentWaitsForFreshIdentityButDoesNotDelaySimCompletion() = runViewModelTest {

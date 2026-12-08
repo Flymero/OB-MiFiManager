@@ -17,6 +17,7 @@ data class SharedPlanState(
     val info: PlanInfo? = null,
     val refreshing: Boolean = false,
     val error: String? = null,
+    val updatedAtMillis: Long? = null,
     val ordersRevision: Long = 0
 )
 
@@ -24,6 +25,7 @@ data class SharedPlanState(
 class SharedPlanStore(
     private val scope: CoroutineScope,
     private val identity: () -> String,
+    private val wallClock: () -> Long = System::currentTimeMillis,
     private val query: suspend () -> Result<PlanLoginResponse>
 ) {
     private val mutex = Mutex()
@@ -52,11 +54,18 @@ class SharedPlanStore(
                     val result = try { query() } catch (e: CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
                     mutex.withLock {
                         if (token == generation) {
+                            val latestKey = identity()
+                            if (latestKey != currentKey) {
+                                resetLocked(latestKey)
+                                throw CancellationException("Plan identity changed")
+                            }
                             last = result
                             val response = result.getOrNull()
+                            val info = response?.takeIf { it.isSuccess }?.data
                             mutable.value = mutable.value.copy(
-                                info = if (response?.isSuccess == true) response.data else null,
-                                error = if (response?.isSuccess == true) null else
+                                info = info,
+                                updatedAtMillis = if (info != null) wallClock() else null,
+                                error = if (info != null) null else
                                     response?.msg?.ifBlank { null } ?: result.exceptionOrNull()?.message ?: "套餐查询失败"
                             )
                         }
@@ -64,7 +73,13 @@ class SharedPlanStore(
                     result
                 } finally {
                     withContext(NonCancellable) {
-                        mutex.withLock { if (token == generation) mutable.value = mutable.value.copy(refreshing = false) }
+                        mutex.withLock {
+                            if (token == generation) {
+                                val latestKey = identity()
+                                if (latestKey != currentKey) resetLocked(latestKey)
+                                else mutable.value = mutable.value.copy(refreshing = false)
+                            }
+                        }
                     }
                 }
             }.also { flight = it }
@@ -80,6 +95,6 @@ class SharedPlanStore(
         key = newKey
         attempted = false
         last = null
-        mutable.value = SharedPlanState()
+        mutable.value = SharedPlanState(ordersRevision = mutable.value.ordersRevision + 1)
     }
 }

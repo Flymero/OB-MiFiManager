@@ -35,10 +35,19 @@ class SignalViewModel @Inject constructor(private val repository: MiFiRepository
     private var active = false
     private var polling: Job? = null
     private var counter: Job? = null
+    private val failedReads = mutableSetOf<String>()
+
+    private fun recordRead(key: String, success: Boolean) {
+        if (success) failedReads -= key else failedReads += key
+        _state.value = _state.value.copy(error = if (failedReads.isEmpty()) null else "部分数据读取失败")
+    }
 
     init {
         repository.observeReadFailures(viewModelScope) { failed ->
+            if (failed.none { it in setOf("*", "getEngineeringInfo", "getWanPdpContextInfo") }) return@observeReadFailures
             val all = "*" in failed
+            if (all || "getEngineeringInfo" in failed) failedReads += "getEngineeringInfo"
+            if (all || "getWanPdpContextInfo" in failed) failedReads += "getWanPdpContextInfo"
             var current = _state.value
             if (all || "getEngineeringInfo" in failed) current = current.copy(engineeringInfo = EngineeringInfo())
             if (all || "getWanPdpContextInfo" in failed) current = current.copy(pdpContext = null,
@@ -76,7 +85,8 @@ class SignalViewModel @Inject constructor(private val repository: MiFiRepository
             launch {
                 repository.observeRead<EngineeringInfo>("getEngineeringInfo", 3_000).collect { result ->
                     _state.value = _state.value.copy(engineeringInfo = result.getOrDefault(EngineeringInfo()),
-                        isLoading = false, error = if (result.isFailure) "工程数据读取失败" else null)
+                        isLoading = false)
+                    recordRead("getEngineeringInfo", result.isSuccess)
                 }
             }
             launch {
@@ -90,6 +100,7 @@ class SignalViewModel @Inject constructor(private val repository: MiFiRepository
                         networkName = result.getOrNull()?.networkName.orEmpty(), connectionFresh = fresh,
                         localCurrentConnSeconds = (pdp?.currentConnSeconds?.toLongOrNull() ?: 0) + elapsed,
                         localTotalConnSeconds = (pdp?.totalConnSeconds?.toLongOrNull() ?: 0) + elapsed)
+                    recordRead("getWanPdpContextInfo", result.isSuccess)
                 }
             }
         }

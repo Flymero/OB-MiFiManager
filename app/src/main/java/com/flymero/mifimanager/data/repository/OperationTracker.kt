@@ -63,7 +63,11 @@ class OperationTracker(private val scope: CoroutineScope, private val foreground
                     foreground.first { it }
                     if (deadline != null && clock() >= deadline) return@run false
                     submitted = submit()
-                    if (!submitted) return@run false
+                    if (!submitted) {
+                        // An explicit rejection cannot become success just because a later read matches.
+                        if (token == generation) verifyPending = null
+                        return@run false
+                    }
                     var checks = 0
                     while (true) {
                         if (checks != 0 || !verifyImmediately) {

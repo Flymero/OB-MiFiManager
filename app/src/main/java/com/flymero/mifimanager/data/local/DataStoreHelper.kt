@@ -32,9 +32,18 @@ class DataStoreHelper @Inject constructor(
         return persistCredentials(username, password)
     }
 
+    @Synchronized
     fun saveRechargeNo(rechargeNo: String) {
+        val normalized = rechargeNo.trim()
+        if (normalized != getSavedRechargeNo()) {
+            legacyPrefs.edit()
+                .remove("plan_provider_recharge_no")
+                .remove("plan_provider_key")
+                .remove("plan_api_url")
+                .apply()
+        }
         prefs.edit()
-            .putString("recharge_no", rechargeNo.trim())
+            .putString("recharge_no", normalized)
             .apply()
     }
 
@@ -50,6 +59,7 @@ class DataStoreHelper @Inject constructor(
     @Synchronized
     fun clearCredentials() {
         clearLoginCredentials()
+        saveRechargeNo("")
         prefs.edit().remove("recharge_no").apply()
         legacyPrefs.edit().remove("recharge_no").apply()
     }

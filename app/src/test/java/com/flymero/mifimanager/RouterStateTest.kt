@@ -768,6 +768,54 @@ class RouterStateTest {
         assertEquals("0 B/s", StatusInfo().formattedSpeed("0"))
     }
 
+    @Test fun coldStartPlanFailureIsRecordedWithoutPublishingAGlobalToastMessage() = runViewModelTest {
+        val messages = GlobalMessageBus()
+        val notifications = mutableListOf<String>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            messages.messages.collect { notifications += it }
+        }
+        externalReply = { throw java.io.IOException("Synthetic plan service offline") }
+        dataStore.saveCredentials("user", "password", "test-only")
+        replies["getHomepageInfo"] = { HomepageInfo(connectDisconnect = "cellular") }
+        replies["getStatisticsInfo"] = { StatisticsInfo() }
+        val vm = retain(DashboardViewModel(repository, dataStore, messages))
+        vm.setActive(true); runCurrent()
+        repository.ensurePlanInfo(); runCurrent()
+
+        assertEquals("套餐服务暂不可用", repository.planState.value.error)
+        assertNull(vm.state.value.planInfo)
+        assertFalse(vm.state.value.isPlanRefreshing)
+        assertNull(vm.state.value.error) // This field only receives local status-read errors.
+        assertEquals(DashboardConnectionStatus.Connected, vm.state.value.connectionStatus)
+        assertTrue(notifications.isEmpty())
+    }
+
+    @Test fun manualPlanFailureAlsoClearsTheCardWithoutPublishingAGlobalToastMessage() = runViewModelTest {
+        val messages = GlobalMessageBus()
+        val notifications = mutableListOf<String>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            messages.messages.collect { notifications += it }
+        }
+        externalReply = { """{"code":1,"data":{"packageName":"Synthetic plan"}}""" }
+        dataStore.saveCredentials("user", "password", "test-only")
+        replies["getHomepageInfo"] = { HomepageInfo(connectDisconnect = "cellular") }
+        replies["getStatisticsInfo"] = { StatisticsInfo() }
+        val vm = retain(DashboardViewModel(repository, dataStore, messages))
+        vm.setActive(true); runCurrent()
+        repository.ensurePlanInfo(); runCurrent()
+        assertEquals("Synthetic plan", vm.state.value.planInfo?.packageName)
+
+        externalReply = { throw java.io.IOException("Synthetic plan service offline") }
+        vm.refresh(); runCurrent()
+        repository.ensurePlanInfo(); runCurrent()
+        assertEquals("套餐服务暂不可用", repository.planState.value.error)
+        assertNull(vm.state.value.planInfo)
+        assertFalse(vm.state.value.isPlanRefreshing)
+        assertFalse(vm.state.value.isRefreshing)
+        assertEquals(DashboardConnectionStatus.Connected, vm.state.value.connectionStatus)
+        assertTrue(notifications.isEmpty())
+    }
+
     @Test fun slowAndFailedExternalPlanCannotHoldPullAnimationOrLocalPolling() = runViewModelTest {
         val requested = CountDownLatch(1)
         val release = CountDownLatch(1)

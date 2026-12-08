@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -58,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -73,6 +75,7 @@ import com.flymero.mifimanager.ui.components.MiFiActionContent
 import com.flymero.mifimanager.ui.components.MiFiActionSwitch
 import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 import com.flymero.mifimanager.ui.components.MiFiSwitch
+import com.flymero.mifimanager.ui.components.MiFiConfirmationDialog
 import com.flymero.mifimanager.ui.components.SectionCard
 import com.flymero.mifimanager.ui.components.SectionDivider
 import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
@@ -128,6 +131,40 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
 
     var wpsPin by remember { mutableStateOf("") }
     var showSecurityModeSheet by remember { mutableStateOf(false) }
+    var pendingConfirmation by remember { mutableStateOf<WifiToggleIntent?>(null) }
+    val focusManager = LocalFocusManager.current
+
+    fun applyToggle(intent: WifiToggleIntent) {
+        when (intent.control) {
+            WifiToggleControl.WifiPower -> {
+                viewModel.setWifiEnabled(intent.checked)
+                if (viewModel.state.value.isSaving) wifiSwitch = wifiSwitch.request(intent.checked)
+            }
+            // Hiding SSID follows the existing draft/save model; confirmation itself never writes.
+            WifiToggleControl.HiddenSsid -> editor = editor.withHiddenSsid(intent.checked)
+        }
+    }
+
+    fun requestToggle(intent: WifiToggleIntent) {
+        if (pendingConfirmation != null) return
+        val live = viewModel.state.value
+        val current = when (intent.control) {
+            WifiToggleControl.WifiPower -> live.wlanInfo.wlanEnable == "1"
+            WifiToggleControl.HiddenSsid -> !editor.security.broadcast
+        }
+        val enabled = when (intent.control) {
+            WifiToggleControl.WifiPower -> live.canEditWlan
+            WifiToggleControl.HiddenSsid -> live.canEditSecurity
+        }
+        when (val decision = decideWifiToggle(intent, current, enabled)) {
+            WifiToggleDecision.Ignore -> Unit
+            is WifiToggleDecision.Apply -> applyToggle(decision.intent)
+            is WifiToggleDecision.Confirm -> {
+                focusManager.clearFocus()
+                pendingConfirmation = decision.intent
+            }
+        }
+    }
 
     val securityModes = securityModeOptions()
     val autoOffError = if (state.wlanReady) autoOffMinutesError(autoOffEnabled, autoOffMinutes) else null
@@ -172,8 +209,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                             label = "WiFi 开关",
                             checked = state.wlanInfo.wlanEnable == "1",
                             onCheckedChange = { target ->
-                                viewModel.setWifiEnabled(target)
-                                if (viewModel.state.value.isSaving) wifiSwitch = wifiSwitch.request(target)
+                                requestToggle(WifiToggleIntent(WifiToggleControl.WifiPower, target))
                             },
                             loading = state.isSaving,
                             enabled = state.canEditWlan
@@ -236,7 +272,14 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            MiFiSwitch(label = "隐藏 SSID", checked = state.securityReady && !ssidBroadcast, onCheckedChange = { editor = editor.copy(security = editor.security.copy(broadcast = !it)) }, enabled = state.canEditSecurity)
+                            MiFiSwitch(
+                                label = "隐藏 SSID",
+                                checked = state.securityReady && !ssidBroadcast,
+                                onCheckedChange = { target ->
+                                    requestToggle(WifiToggleIntent(WifiToggleControl.HiddenSsid, target))
+                                },
+                                enabled = state.canEditSecurity
+                            )
                         }
 
                         Surface(
@@ -448,6 +491,38 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
             )
         }
     }
+    }
+
+    pendingConfirmation?.let { intent ->
+        val current = when (intent.control) {
+            WifiToggleControl.WifiPower -> state.wlanInfo.wlanEnable == "1"
+            WifiToggleControl.HiddenSsid -> !editor.security.broadcast
+        }
+        val enabled = when (intent.control) {
+            WifiToggleControl.WifiPower -> state.canEditWlan
+            WifiToggleControl.HiddenSsid -> state.canEditSecurity
+        }
+        MiFiConfirmationDialog(
+            title = intent.title,
+            explanation = intent.explanation,
+            confirmLabel = intent.confirmLabel,
+            icon = if (intent.control == WifiToggleControl.WifiPower) Icons.Default.WifiOff else Icons.Default.VisibilityOff,
+            canConfirm = resolveWifiToggleConfirmation(intent, confirmed = true, current = current, enabled = enabled) != null,
+            onResult = { confirmed ->
+                pendingConfirmation = null
+                // Readiness/current value can change during the exit spring; check again at dispatch.
+                val live = viewModel.state.value
+                val latestCurrent = when (intent.control) {
+                    WifiToggleControl.WifiPower -> live.wlanInfo.wlanEnable == "1"
+                    WifiToggleControl.HiddenSsid -> !editor.security.broadcast
+                }
+                val latestEnabled = when (intent.control) {
+                    WifiToggleControl.WifiPower -> live.canEditWlan
+                    WifiToggleControl.HiddenSsid -> live.canEditSecurity
+                }
+                resolveWifiToggleConfirmation(intent, confirmed, latestCurrent, latestEnabled)?.let(::applyToggle)
+            }
+        )
     }
 
     if (showSecurityModeSheet) {

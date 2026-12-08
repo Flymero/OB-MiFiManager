@@ -15,10 +15,11 @@ import com.flymero.mifimanager.data.repository.OperationPhase
 import com.flymero.mifimanager.ui.GlobalMessageBus
 import com.flymero.mifimanager.ui.device.DeviceState
 import com.flymero.mifimanager.ui.device.DeviceViewModel
+import com.flymero.mifimanager.ui.device.DeviceConfirmationAction
+import com.flymero.mifimanager.ui.device.resolveDeviceActionConfirmation
 import com.flymero.mifimanager.ui.devices.DevicesViewModel
 import com.flymero.mifimanager.ui.signal.SignalViewModel
-import com.flymero.mifimanager.ui.wifi.WifiState
-import com.flymero.mifimanager.ui.wifi.WifiViewModel
+import com.flymero.mifimanager.ui.wifi.*
 import java.lang.reflect.Proxy
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
@@ -141,6 +142,98 @@ class StateRecoveryRegressionTest {
         assertFalse(vm.state.value.connectionFresh)
         assertEquals(0L, vm.state.value.localCurrentConnSeconds)
         vm.setActive(false)
+    }
+
+    @Test fun settingsRebootConfirmationDefersTheWriteAndCannotSubmitTwice() = runTest(dispatcher) {
+        verifySettingsConfirmation(DeviceConfirmationAction.Restart, "restartDevice")
+    }
+
+    @Test fun settingsFactoryResetConfirmationDefersTheWriteAndCannotSubmitTwice() = runTest(dispatcher) {
+        verifySettingsConfirmation(DeviceConfirmationAction.FactoryReset, "restoreFactory")
+    }
+
+    private fun TestScope.verifySettingsConfirmation(action: DeviceConfirmationAction, apiName: String) {
+        var write: Continuation<Any?>? = null
+        pending[apiName] = { write = it }
+        repository.saveSnapshot("settings", DeviceState(isLoading = false, routerReachable = true))
+        val vm = retain(DeviceViewModel(repository, data, GlobalMessageBus())); runCurrent()
+        val initial = vm.state.value
+        fun confirm(confirmed: Boolean) {
+            when (resolveDeviceActionConfirmation(action, confirmed, vm.state.value)) {
+                DeviceConfirmationAction.Restart -> vm.restartDevice()
+                DeviceConfirmationAction.FactoryReset -> vm.restoreFactory()
+                null -> Unit
+            }
+        }
+
+        confirm(false); runCurrent()
+        assertEquals(initial, vm.state.value)
+        assertEquals(0, calls.count { it == apiName })
+        confirm(true); runCurrent()
+        assertNotNull(write)
+        assertTrue(vm.state.value.operationInProgress)
+        assertEquals(1, calls.count { it == apiName })
+        confirm(true); runCurrent()
+        assertEquals(1, calls.count { it == apiName })
+        // Synthetic rejected write: never reboot/reset hardware or change the test session.
+        write!!.resumeWith(Result.failure(IllegalStateException("Synthetic action rejection"))); runCurrent()
+        assertEquals(OperationPhase.Failed, repository.operations.state.value.phase)
+        assertFalse(vm.state.value.isLoggedOut)
+        assertFalse(repository.mutationBusy)
+        assertEquals(1, calls.count { it == apiName })
+    }
+
+    @Test fun wifiOffConfirmationDefersTheRouterWriteAndCannotSubmitItTwice() = runTest(dispatcher) {
+        var write: Continuation<Any?>? = null
+        pending["setWlan"] = { write = it }
+        val vm = retain(WifiViewModel(repository)); runCurrent()
+        val intent = WifiToggleIntent(WifiToggleControl.WifiPower, checked = false)
+        val initial = vm.state.value
+        assertEquals(WifiToggleDecision.Confirm(intent), decideWifiToggle(intent, current = true, enabled = initial.canEditWlan))
+        resolveWifiToggleConfirmation(intent, confirmed = false, current = true, enabled = initial.canEditWlan)
+            ?.let { vm.setWifiEnabled(it.checked) }
+        runCurrent()
+        assertEquals(initial, vm.state.value)
+        assertEquals(0, calls.count { it == "setWlan" })
+
+        resolveWifiToggleConfirmation(intent, confirmed = true, current = true, enabled = vm.state.value.canEditWlan)
+            ?.let { vm.setWifiEnabled(it.checked) }
+        runCurrent()
+        assertTrue(vm.state.value.isSaving)
+        assertEquals(1, calls.count { it == "setWlan" })
+        assertNull(resolveWifiToggleConfirmation(intent, confirmed = true, current = true, enabled = vm.state.value.canEditWlan))
+        replies["getWlanInfo"] = { WlanInfo(wlanEnable = "0") }
+        write!!.resumeWith(Result.success(ApiResult("success"))); runCurrent()
+        advanceTimeBy(2_001); runCurrent()
+        assertEquals(OperationPhase.Confirmed, repository.operations.state.value.phase)
+        assertEquals("0", vm.state.value.wlanInfo.wlanEnable)
+        assertEquals(1, calls.count { it == "setWlan" })
+    }
+
+    @Test fun hiddenSsidConfirmationDoesNotWriteUntilTheExplicitSecuritySave() = runTest(dispatcher) {
+        val server = WlanSecurityInfo(
+            ssid = "004d006900460069", ssidBcast = "1", mode = "Mixed", mixed = WpaConfig(key = "synthetic")
+        )
+        replies["getWlanSecurityInfo"] = { server }
+        replies["setWlanSecurity"] = { ApiResult("success") }
+        val vm = retain(WifiViewModel(repository)); runCurrent()
+        val initial = vm.state.value
+        val intent = WifiToggleIntent(WifiToggleControl.HiddenSsid, checked = true)
+        val accepted = resolveWifiToggleConfirmation(intent, confirmed = true, current = false, enabled = initial.canEditSecurity)!!
+        val draft = WifiEditorPresentation.from(initial.securityInfo, initial.wlanInfo, true, true)
+            .withHiddenSsid(accepted.checked)
+        runCurrent()
+        assertFalse(draft.security.broadcast)
+        assertEquals(initial, vm.state.value)
+        assertEquals(0, calls.count { it == "setWlanSecurity" })
+        assertEquals(0, calls.count { it == "setWlan" })
+
+        replies["getWlanSecurityInfo"] = { server.copy(ssidBcast = "0") }
+        vm.saveSecurity(draft.security.ssid, draft.security.password, draft.security.mode, draft.security.broadcast)
+        runCurrent(); advanceTimeBy(2_001); runCurrent()
+        assertEquals(OperationPhase.Confirmed, repository.operations.state.value.phase)
+        assertEquals(1, calls.count { it == "setWlanSecurity" })
+        assertEquals("0", vm.state.value.securityInfo.ssidBcast)
     }
 
     @Test fun wifiSubmissionAndConfirmationSurvivePageDisposalWithoutRepeatingWrite() = runTest(dispatcher) {

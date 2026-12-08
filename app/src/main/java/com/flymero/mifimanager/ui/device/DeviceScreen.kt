@@ -23,11 +23,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.SettingsBackupRestore
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -40,7 +39,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -68,6 +66,7 @@ import com.flymero.mifimanager.ui.components.InfoRow
 import com.flymero.mifimanager.ui.components.KeyValueRow
 import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 import com.flymero.mifimanager.ui.components.MiFiActionContent
+import com.flymero.mifimanager.ui.components.MiFiConfirmationDialog
 import com.flymero.mifimanager.ui.theme.LocalThemeControl
 import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
 
@@ -83,8 +82,7 @@ fun DeviceScreen(
     val actionLoading = state.operationInProgress || state.isLoggingOut
     val appToast = LocalAppToast.current
     val context = LocalContext.current
-    var showRestartDialog by remember { mutableStateOf(false) }
-    var showResetDialog by remember { mutableStateOf(false) }
+    var pendingDeviceConfirmation by remember { mutableStateOf<DeviceConfirmationAction?>(null) }
     var showPasswordDialog by remember { mutableStateOf(false) }
     var showNetworkModeSheet by remember { mutableStateOf(false) }
     var showSimManagementSheet by remember { mutableStateOf(false) }
@@ -93,6 +91,11 @@ fun DeviceScreen(
     var pendingNetworkAction by remember { mutableStateOf<NetworkSettingsPending?>(null) }
     var deviceInfoExpanded by remember { mutableStateOf(false) }
 
+    fun requestDeviceConfirmation(action: DeviceConfirmationAction) {
+        if (pendingDeviceConfirmation == null && viewModel.state.value.canConfirmDeviceAction) {
+            pendingDeviceConfirmation = action
+        }
+    }
 
     LaunchedEffect(state.operationInProgress) {
         if (!state.operationInProgress) {
@@ -214,15 +217,12 @@ fun DeviceScreen(
 
             ActionsCard(
                 loading = actionLoading,
-                enabled = state.routerReachable && !actionLoading && !state.isRefreshing,
+                enabled = state.canConfirmDeviceAction,
+                onRestoreFactory = { requestDeviceConfirmation(DeviceConfirmationAction.FactoryReset) },
                 onChangePassword = { showPasswordDialog = true },
-                onRestart = { showRestartDialog = true },
+                onRestart = { requestDeviceConfirmation(DeviceConfirmationAction.Restart) },
                 onLogout = viewModel::logout
             )
-
-            DangerZoneCard(loading = actionLoading,
-                enabled = state.routerReachable && !actionLoading && !state.isRefreshing,
-                onRestoreFactory = { showResetDialog = true })
 
             Spacer(modifier = Modifier.height(24.dp))
         }
@@ -349,33 +349,25 @@ fun DeviceScreen(
         }
     }
 
-    if (showRestartDialog) {
-        AlertDialog(
-            onDismissRequest = { showRestartDialog = false },
-            title = { Text("重启设备") },
-            text = { Text("确定要重启随身 WiFi 吗？重启期间网络将断开。") },
-            confirmButton = {
-                TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = {
-                    showRestartDialog = false
-                    viewModel.restartDevice()
-                }) { Text("确定") }
-            },
-            dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = { showRestartDialog = false }) { Text("取消") } }
-        )
-    }
-
-    if (showResetDialog) {
-        AlertDialog(
-            onDismissRequest = { showResetDialog = false },
-            title = { Text("恢复出厂设置") },
-            text = { Text("将清除所有配置并重启设备，此操作不可撤销。") },
-            confirmButton = {
-                TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = {
-                    showResetDialog = false
-                    viewModel.restoreFactory()
-                }) { Text("确定", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = { showResetDialog = false }) { Text("取消") } }
+    pendingDeviceConfirmation?.let { action ->
+        MiFiConfirmationDialog(
+            title = action.title,
+            explanation = action.explanation,
+            confirmLabel = action.confirmLabel,
+            icon = if (action == DeviceConfirmationAction.FactoryReset) {
+                Icons.Default.SettingsBackupRestore
+            } else Icons.Default.RestartAlt,
+            canConfirm = state.canConfirmDeviceAction,
+            destructive = action.destructive,
+            onResult = { confirmed ->
+                pendingDeviceConfirmation = null
+                // The router may become unavailable while the dialog is closing.
+                when (resolveDeviceActionConfirmation(action, confirmed, viewModel.state.value)) {
+                    DeviceConfirmationAction.Restart -> viewModel.restartDevice()
+                    DeviceConfirmationAction.FactoryReset -> viewModel.restoreFactory()
+                    null -> Unit
+                }
+            }
         )
     }
 
@@ -528,16 +520,35 @@ private fun NetworkCard(
 private fun ActionsCard(
     loading: Boolean,
     enabled: Boolean,
+    onRestoreFactory: () -> Unit,
     onChangePassword: () -> Unit,
     onRestart: () -> Unit,
     onLogout: () -> Unit
 ) {
     ManagementCard(title = "操作") {
+        OutlinedButton(
+            enabled = enabled,
+            contentPadding = ButtonDefaults.ContentPadding,
+            shapes = ButtonDefaults.shapes(),
+            onClick = onRestoreFactory,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            border = BorderStroke(
+                1.dp,
+                if (enabled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+            )
+        ) {
+            MiFiActionContent(loading) {
+                Icon(Icons.Default.SettingsBackupRestore, contentDescription = null)
+                Text("  恢复出厂设置")
+            }
+        }
+
         OutlinedButton(enabled = enabled, contentPadding = ButtonDefaults.ContentPadding, shapes = ButtonDefaults.shapes(), onClick = onChangePassword, modifier = Modifier.fillMaxWidth()) {
             MiFiActionContent(loading) { Text("修改管理密码") }
         }
 
-        Button(enabled = enabled, contentPadding = ButtonDefaults.ContentPadding, shapes = ButtonDefaults.shapes(), onClick = onRestart, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(enabled = enabled, contentPadding = ButtonDefaults.ContentPadding, shapes = ButtonDefaults.shapes(), onClick = onRestart, modifier = Modifier.fillMaxWidth()) {
             MiFiActionContent(loading) {
                 Icon(Icons.Default.RestartAlt, contentDescription = null)
                 Text("  重启设备")
@@ -548,49 +559,6 @@ private fun ActionsCard(
             MiFiActionContent(loading) {
                 Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
                 Text("  退出登录")
-            }
-        }
-    }
-}
-
-@Composable
-private fun DangerZoneCard(loading: Boolean, enabled: Boolean, onRestoreFactory: () -> Unit) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.92f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.24f))
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "危险操作",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.error
-            )
-            Text(
-                text = "将清除所有配置并重启设备。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Button(
-                contentPadding = ButtonDefaults.ContentPadding,
-                shapes = ButtonDefaults.shapes(),
-                onClick = onRestoreFactory,
-                enabled = enabled,
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError
-                )
-            ) {
-                MiFiActionContent(loading) {
-                    Icon(Icons.Default.PowerSettingsNew, contentDescription = null)
-                    Text("  恢复出厂设置")
-                }
             }
         }
     }

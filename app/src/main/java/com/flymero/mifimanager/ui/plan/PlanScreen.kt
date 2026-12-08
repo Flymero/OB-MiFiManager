@@ -19,15 +19,12 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.MoneyOff
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.flymero.mifimanager.ui.components.InfoRow
 import com.flymero.mifimanager.ui.components.KeyValueRow
+import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 import com.flymero.mifimanager.ui.util.formatCarrierName
 
 @Composable
@@ -52,7 +50,7 @@ fun PlanScreen(viewModel: PlanViewModel = hiltViewModel()) {
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
-        ) { CircularProgressIndicator() }
+        ) { MiFiLoadingIndicator() }
         return
     }
 
@@ -64,11 +62,9 @@ fun PlanScreen(viewModel: PlanViewModel = hiltViewModel()) {
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(text = state.error!!, color = MaterialTheme.colorScheme.error)
+            Text(text = "--", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(modifier = Modifier.height(16.dp))
-            IconButton(onClick = { viewModel.refresh() }) {
-                Icon(Icons.Default.Refresh, contentDescription = "重试")
-            }
+
         }
         return
     }
@@ -93,9 +89,7 @@ fun PlanScreen(viewModel: PlanViewModel = hiltViewModel()) {
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold
             )
-            IconButton(onClick = { viewModel.refresh() }) {
-                Icon(Icons.Default.Refresh, contentDescription = "刷新")
-            }
+
         }
 
         Card(
@@ -121,14 +115,15 @@ fun PlanScreen(viewModel: PlanViewModel = hiltViewModel()) {
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                LinearProgressIndicator(
-                    progress = { plan.usagePercent() / 100f },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(12.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.2f),
-                )
+                plan.usagePercent()?.let { percent ->
+                    LinearWavyProgressIndicator(
+                        progress = { percent / 100f },
+                        amplitude = { 1f },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.2f),
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(8.dp))
 
@@ -172,9 +167,9 @@ fun PlanScreen(viewModel: PlanViewModel = hiltViewModel()) {
                 InfoRow("总流量", plan.totalFormatted())
                 InfoRow("已使用", plan.usedFormatted())
                 InfoRow("剩余流量", plan.remainFormatted())
-                InfoRow("使用比例", "${plan.usagePercent().toInt()}%")
+                InfoRow("使用比例", plan.usagePercent()?.let { "${it.toInt()}%" } ?: "--")
                 InfoRow("到期时间", plan.expiretime)
-                InfoRow("账户余额", "¥${plan.balance}")
+                InfoRow("账户余额", plan.balanceFormatted())
                 InfoRow("实名状态", plan.realnameStatus)
                 InfoRow("支付方式", plan.paymentTypeText)
             }
@@ -208,7 +203,7 @@ fun PlanScreen(viewModel: PlanViewModel = hiltViewModel()) {
                             Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
                         }
                     )
-                    InfoRow("设备状态", if (equip.deviceStatus == 1) "在线" else "离线")
+                    InfoRow("设备状态", when (equip.deviceStatus) { 1 -> "在线"; 0 -> "离线"; else -> "--" })
                     InfoRow("上报时间", equip.reportTime)
                     InfoRow("热点名称", equip.hotspotName)
                     InfoRow("热点密码", equip.hotspotPassword)

@@ -1,5 +1,8 @@
 package com.flymero.mifimanager.ui.auth
 
+import com.flymero.mifimanager.ui.theme.DialogSystemBarsEffect
+import com.flymero.mifimanager.ui.components.PageActivityEffect
+import com.flymero.mifimanager.ui.components.ExpressiveRefreshBox
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -17,16 +20,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,8 +39,6 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,138 +56,130 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
 import com.flymero.mifimanager.ui.theme.mifiFastSpatialSpec
+import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
+import com.flymero.mifimanager.ui.components.MiFiActionContent
+import com.flymero.mifimanager.ui.components.LocalAppToast
 
 @Composable
-fun InternetAuthScreen(viewModel: InternetAuthViewModel = hiltViewModel()) {
+fun InternetAuthScreen(
+    onNavigateBack: () -> Unit,
+    viewModel: InternetAuthViewModel = hiltViewModel()
+) {
     val state by viewModel.state.collectAsState()
-    val snackbarHostState = remember { SnackbarHostState() }
+    PageActivityEffect(onActive = viewModel::setActive)
+    val appToast = LocalAppToast.current
 
     LaunchedEffect(state.actionResult) {
         state.actionResult?.let {
-            snackbarHostState.showSnackbar(it)
+            appToast.show(it)
             viewModel.clearResult()
         }
     }
 
-    if (state.isLoading) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) { CircularProgressIndicator() }
-        return
-    }
-
-    if (state.error != null) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Icon(
-                Icons.Default.Security,
-                contentDescription = null,
-                modifier = Modifier.padding(bottom = 16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = state.error!!,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Button(onClick = { viewModel.refresh() }) {
-                Text("重试")
-            }
-        }
-        return
-    }
-
     Column(modifier = Modifier.fillMaxSize()) {
-        Column(
+        Row(
             modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            IconButton(
+                onClick = onNavigateBack,
+                shapes = IconButtonDefaults.shapes()
             ) {
-                Text(
-                    text = "上网认证",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.SemiBold
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "返回设备页"
                 )
-                IconButton(
-                    onClick = { viewModel.refresh() },
-                    colors = IconButtonDefaults.iconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
-                    )
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = "刷新")
-                }
             }
-
             Text(
-                text = "通过短信验证码认证设备上网权限",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = "上网认证",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.SemiBold
             )
+        }
 
-            if (state.terminals.isEmpty()) {
+        if (state.isLoading) {
+            Column(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) { MiFiLoadingIndicator() }
+        } else {
+            ExpressiveRefreshBox(
+                refreshing = state.isRefreshing,
+                onRefresh = viewModel::refresh,
+                modifier = Modifier.weight(1f),
+                enabled = !state.smsSent && !state.isSendingSms && !state.isVerifyingCode
+            ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        Icons.Default.Check,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
                     Text(
-                        text = "暂无需要认证的设备",
-                        style = MaterialTheme.typography.bodyLarge,
+                        text = "通过短信验证码认证设备上网权限",
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-            } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(state.terminals, key = { it.terminalMac }) { terminal ->
-                        AuthTerminalCard(
-                            terminal = terminal,
-                            isVerifying = state.verifyingMac == terminal.terminalMac,
-                            smsSent = state.smsSent && state.verifyingMac == terminal.terminalMac,
-                            onSendSms = { phoneNum ->
-                                viewModel.sendSms(phoneNum, terminal.terminalMac)
-                            },
-                            onVerify = { code ->
-                                viewModel.verifyCode(terminal.terminalMac, code)
-                            },
-                            onCancel = { viewModel.cancelVerify() }
-                        )
+
+                    if (state.terminals.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(vertical = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (state.ready) Icon(
+                                Icons.Default.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = if (state.ready) "暂无需要认证的设备" else "--",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(state.terminals, key = { it.terminalMac }) { terminal ->
+                                AuthTerminalCard(
+                                    terminal = terminal,
+                                    enabled = state.ready && !state.isRefreshing,
+                                    isVerifying = state.verifyingMac == terminal.terminalMac,
+                                    smsSent = state.smsSent && state.verifyingMac == terminal.terminalMac,
+                                    isSendingSms = state.isSendingSms && state.verifyingMac == terminal.terminalMac,
+                                    isVerifyingCode = state.isVerifyingCode && state.verifyingMac == terminal.terminalMac,
+                                    onSendSms = { phoneNum ->
+                                        viewModel.sendSms(phoneNum, terminal.terminalMac)
+                                    },
+                                    onVerify = { code ->
+                                        viewModel.verifyCode(terminal.terminalMac, code)
+                                    },
+                                    onCancel = { viewModel.cancelVerify() }
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-        )
     }
 }
 
 @Composable
 private fun AuthTerminalCard(
     terminal: com.flymero.mifimanager.data.model.SmsAuthTerminal,
+    enabled: Boolean,
     isVerifying: Boolean,
     smsSent: Boolean,
+    isSendingSms: Boolean,
+    isVerifyingCode: Boolean,
     onSendSms: (String) -> Unit,
     onVerify: (String) -> Unit,
     onCancel: () -> Unit
@@ -192,6 +187,7 @@ private fun AuthTerminalCard(
     var phoneNum by remember { mutableStateOf("") }
     var verifyCode by remember { mutableStateOf("") }
     var showReauthConfirm by remember { mutableStateOf(false) }
+    LaunchedEffect(smsSent) { if (!smsSent) verifyCode = "" }
 
     val isAuth = terminal.isAuthenticated()
     val cardBorderColor by animateColorAsState(
@@ -213,15 +209,18 @@ private fun AuthTerminalCard(
         AlertDialog(
             onDismissRequest = { showReauthConfirm = false },
             title = { Text("重新认证") },
-            text = { Text("该设备已通过认证，确认要重新认证吗？") },
+            text = {
+                DialogSystemBarsEffect()
+                Text("该设备已通过认证，确认要重新认证吗？")
+            },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = enabled, shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = {
                     showReauthConfirm = false
                     onSendSms("")
                 }) { Text("确认") }
             },
             dismissButton = {
-                TextButton(onClick = { showReauthConfirm = false }) { Text("取消") }
+                TextButton(shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = { showReauthConfirm = false }) { Text("取消") }
             }
         )
     }
@@ -303,15 +302,25 @@ private fun AuthTerminalCard(
                                     label = { Text("手机号码") },
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = true,
+                                    enabled = enabled && !isSendingSms,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
                                 )
                                 Button(
+                                    contentPadding = ButtonDefaults.ContentPadding,
                                     onClick = { onSendSms(phoneNum) },
                                     modifier = Modifier.fillMaxWidth(),
-                                    enabled = phoneNum.length >= 11,
-                                    shape = MaterialTheme.shapes.large
+                                    enabled = enabled && !isSendingSms && phoneNum.trim().length >= 11,
+                                    shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
                                 ) {
-                                    Text("发送验证码")
+                                    MiFiActionContent(loading = isSendingSms) { Text("发送验证码") }
+                                }
+                                if (isVerifying) {
+                                    TextButton(
+                                        onClick = onCancel,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shapes = ButtonDefaults.shapes(),
+                                        contentPadding = ButtonDefaults.TextButtonContentPadding
+                                    ) { Text("取消") }
                                 }
                             }
                         } else {
@@ -322,6 +331,7 @@ private fun AuthTerminalCard(
                                     label = { Text("短信验证码") },
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = true,
+                                    enabled = enabled && !isVerifyingCode,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                                 )
                                 Row(
@@ -329,16 +339,20 @@ private fun AuthTerminalCard(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     OutlinedButton(
+                                        contentPadding = ButtonDefaults.ContentPadding,
                                         onClick = onCancel,
                                         modifier = Modifier.weight(1f),
-                                        shape = MaterialTheme.shapes.large
+                                        shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
                                     ) { Text("取消") }
                                     Button(
+                                        contentPadding = ButtonDefaults.ContentPadding,
                                         onClick = { onVerify(verifyCode) },
                                         modifier = Modifier.weight(1f),
-                                        enabled = verifyCode.isNotEmpty(),
-                                        shape = MaterialTheme.shapes.large
-                                    ) { Text("验证") }
+                                        enabled = enabled && !isVerifyingCode && verifyCode.isNotBlank(),
+                                        shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
+                                    ) {
+                                        MiFiActionContent(loading = isVerifyingCode) { Text("验证") }
+                                    }
                                 }
                             }
                         }
@@ -354,9 +368,11 @@ private fun AuthTerminalCard(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     HorizontalDivider()
                     OutlinedButton(
+                        contentPadding = ButtonDefaults.ContentPadding,
                         onClick = { showReauthConfirm = true },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large
+                        enabled = enabled,
+                        shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
                     ) {
                         Text("重新认证")
                     }

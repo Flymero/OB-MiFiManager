@@ -13,6 +13,7 @@ data class WlanInfo(
     @SerializedName("bandwidth_acs") val bandwidthAcs: String = "",
     @SerializedName("wlan_enable") val wlanEnable: String = "",
     @SerializedName("max_clients") val maxClients: String = "",
+    @SerializedName("initial_max_clients") val initialMaxClients: String = "",
     @SerializedName("wifi_sleep_time") val wifiSleepTime: String = "",
     @SerializedName("beacon_period") val beaconPeriod: String = "",
     @SerializedName("dtim_interval") val dtimInterval: String = "",
@@ -20,4 +21,5 @@ data class WlanInfo(
     @SerializedName("only_20m") val only20m: String = ""
 ) {
     fun bandwidthAcsOrDefault(): String = bandwidthAcs.ifBlank { "1" }
+    fun maxClientsLimit(): Int? = initialMaxClients.toIntOrNull()?.takeIf { it > 0 }
 }

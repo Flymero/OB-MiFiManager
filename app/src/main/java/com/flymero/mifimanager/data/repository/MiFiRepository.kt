@@ -2,14 +2,31 @@ package com.flymero.mifimanager.data.repository
 
 import com.flymero.mifimanager.data.api.DigestAuthInterceptor
 import com.flymero.mifimanager.data.api.MiFiApi
+import com.flymero.mifimanager.data.api.RouterAuthenticationException
+import com.flymero.mifimanager.data.api.RouterProtocol
+import com.flymero.mifimanager.data.api.routerCall
 import com.flymero.mifimanager.data.local.DataStoreHelper
 import com.flymero.mifimanager.data.model.*
 import com.google.gson.Gson
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.security.MessageDigest
 import javax.inject.Inject
@@ -28,62 +45,279 @@ class MiFiRepository @Inject constructor(
     }
 
     private val gson = Gson()
-
-    suspend fun login(username: String, password: String): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val challengeRequest = Request.Builder()
-                .url("http://192.168.1.1/login.cgi")
-                .build()
-            val challengeResponse = okHttpClient.newBuilder()
-                .followRedirects(false)
-                .build()
-                .newCall(challengeRequest).execute()
-
-            val authHeader = challengeResponse.header("WWW-Authenticate")
-            challengeResponse.close()
-            if (authHeader == null || !authHeader.startsWith("Digest")) return@withContext false
-
-            val params = parseDigestHeader(authHeader)
-            val realm = params["realm"] ?: return@withContext false
-            val nonce = params["nonce"] ?: return@withContext false
-            val qop = params["qop"] ?: "auth"
-            val nc = "00000001"
-            val cnonce = generateCnonce()
-
-            val ha1 = md5("$username:$realm:$password")
-            val ha2 = md5("GET:$LOGIN_DIGEST_URI")
-            val response = md5("$ha1:$nonce:$nc:$cnonce:$qop:$ha2")
-
-            val loginUrl = "http://192.168.1.1/login.cgi?Action=Digest" +
-                "&username=$username&realm=$realm&nonce=$nonce" +
-                "&response=$response&qop=$qop&cnonce=$cnonce&temp=marvell" +
-                "&_=${System.currentTimeMillis()}"
-
-            val authCnonce = generateCnonce()
-            val authHa2 = md5("GET:$XML_ACTION_DIGEST_URI")
-            val authResponse = md5("$ha1:$nonce:$nc:$authCnonce:$qop:$authHa2")
-            val authValue = "Digest username=\"$username\", realm=\"$realm\", " +
-                "nonce=\"$nonce\", uri=\"$XML_ACTION_DIGEST_URI\", response=\"$authResponse\", " +
-                "qop=$qop, nc=$nc, cnonce=\"$authCnonce\""
-
-            val loginRequest = Request.Builder()
-                .url(loginUrl)
-                .header("Authorization", authValue)
-                .build()
-            val loginResponse = okHttpClient.newBuilder()
-                .followRedirects(false)
-                .build()
-                .newCall(loginRequest).execute()
-            loginResponse.close()
-
-            val success = loginResponse.code == 200
-            if (success) {
-                digestAuthInterceptor.updateCredentials(username, password)
-                digestAuthInterceptor.updateNonce(realm, nonce, qop, nextNonceCount = 2)
+    internal var readClock: () -> Long = android.os.SystemClock::elapsedRealtime
+    private val readCoordinator by lazy {
+        RouterReadCoordinator(sessionScope, foreground, { readClock() }, ::fetchRouterData, ::invalidateLocalData, ::reportReadFailure).also { coordinator ->
+            sessionScope.launch {
+                operations.state.collect { coordinator.pausePolling(mutationBusy || it.phase == OperationPhase.Pending) }
             }
-            success
+        }
+    }
+    fun <T : Any> observeRead(key: String, interval: Long?, maxAge: Long = interval ?: 0) =
+        readCoordinator.observe<T>(key, interval, maxAge)
+    fun readAge(key: String) = readCoordinator.age(key)
+    fun retryReadsNow() = readCoordinator.retryNow()
+    fun invalidateReads(vararg keys: String) = readCoordinator.invalidate(*keys)
+
+    private suspend fun fetchRouterData(key: String): Result<Any> {
+        if (sessionExpired.value) return Result.failure(RouterAuthenticationException())
+        val result = withTimeoutOrNull(8_000) {
+            localRead(key) {
+                when (key) {
+                    "getHomepageInfo" -> api.getHomepageInfo()
+                    "getStatusInfo" -> api.getStatusInfo()
+                    "getEngineeringInfo" -> api.getEngineeringInfo()
+                    "getWlanInfo" -> api.getWlanInfo()
+                    "getWlanSecurityInfo" -> api.getWlanSecurityInfo()
+                    "getWanInfo" -> api.getWanInfo()
+                    "getWanPdpContextInfo" -> api.getWanPdpContextInfo()
+                    "getApnProfileInfo" -> api.getApnProfileInfo()
+                    "getDeviceManagementInfo" -> api.getDeviceManagementInfo()
+                    "getDhcpInfo" -> api.getDhcpInfo()
+                    "getLoginInfo" -> api.getLoginInfo()
+                    "getFirmwareInfo" -> api.getFirmwareInfo()
+                    "getCustomFwInfo" -> api.getCustomFwInfo()
+                    "getWlanMacFiltersInfo" -> api.getWlanMacFiltersInfo()
+                    "getWlanWpsInfo" -> api.getWlanWpsInfo()
+                    "getAccountManagementInfo" -> api.getAccountManagementInfo()
+                    "getStatisticsInfo" -> api.getStatisticsInfo()
+                    "getSimInfo" -> api.getSimInfo()
+                    "getSmsAuthTerminalList" -> api.getSmsAuthTerminalList()
+                    else -> error("Unknown router data block: $key")
+                }
+            }
+        } ?: Result.failure(java.net.SocketTimeoutException("设备读取超时"))
+        return result
+    }
+
+    private suspend fun <T> routerWrite(vararg affected: String, block: suspend () -> T): Result<T> {
+        val session = generation
+        readCoordinator.invalidate(*affected)
+        return try { routerCall { block() } }
+        finally { if (session == generation) readCoordinator.invalidate(*affected) }
+    }
+
+    val sessionExpired get() = digestAuthInterceptor.sessionExpired
+    val authenticated get() = digestAuthInterceptor.authenticated
+    val sessionScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+    val foreground = MutableStateFlow(true)
+    val operations by lazy { OperationTracker(sessionScope, foreground, { readClock() }) }
+    private val snapshots = ConcurrentHashMap<String, Any>()
+    private val readFailures = MutableStateFlow<Map<String, Long>>(emptyMap())
+    @Volatile private var localDataEpoch = 0L
+    val localDataVersion get() = localDataEpoch
+
+    /** Clear cached and live data on read failures, including pages currently off screen. */
+    fun observeReadFailures(scope: CoroutineScope, invalidate: (Set<String>) -> Unit) {
+        var seen = readFailures.value
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            readFailures.collect { failures ->
+                val changed = failures.keys.filterTo(mutableSetOf()) { failures[it] != seen[it] }
+                seen = failures
+                if (changed.isNotEmpty()) invalidate(changed)
+            }
+        }
+    }
+
+    private suspend fun <T> localRead(key: String, block: suspend () -> T): Result<T> {
+        val session = sessionGeneration
+        val epoch = localDataEpoch
+        var result = routerCall { block() }
+        currentCoroutineContext().ensureActive()
+        // Retry only a read after bounded, reboot-scoped reauthentication. Never replay a write.
+        if (result.exceptionOrNull() is RouterAuthenticationException && recoverRebootSession()) {
+            result = routerCall { block() }
+        }
+        if (session != sessionGeneration) throw CancellationException("Session changed")
+        if (epoch != localDataEpoch) return Result.failure(IllegalStateException("设备数据已失效"))
+
+        return result
+    }
+
+    private fun reportReadFailure(key: String) {
+        if (key in setOf("getWlanInfo", "getWlanSecurityInfo", "getWlanWpsInfo")) snapshots.remove("$generation:wifi")
+        if (key in setOf("getHomepageInfo", "getWanInfo", "getDhcpInfo", "getApnProfileInfo",
+                "getSimInfo", "getFirmwareInfo", "getWlanMacFiltersInfo")) snapshots.remove("$generation:settings")
+        readFailures.update { it + (key to ((it[key] ?: 0) + 1)) }
+    }
+
+    fun invalidateLocalData() {
+        localDataEpoch++
+        readCoordinator.invalidateAll()
+        snapshots.clear()
+        readFailures.update { it + ("*" to ((it["*"] ?: 0) + 1)) }
+    }
+    @Suppress("UNCHECKED_CAST") fun <T> snapshot(key: String): T? = snapshots["$sessionGeneration:$key"] as? T
+    fun saveSnapshot(key: String, value: Any, token: Long = sessionGeneration) { if (token == sessionGeneration) snapshots["$token:$key"] = value }
+    fun setForeground(value: Boolean) { foreground.value = value }
+    @Volatile private var sessionGeneration = 0L
+    val generation get() = sessionGeneration
+    private val mutation = java.util.concurrent.atomic.AtomicLong(0)
+    private val nextMutation = java.util.concurrent.atomic.AtomicLong(0)
+    val mutationBusy get() = mutation.get() != 0L
+    fun claimMutation(): Long? {
+        val token = nextMutation.incrementAndGet()
+        return token.takeIf { mutation.compareAndSet(0, it) }?.also { readCoordinator.pausePolling(true) }
+    }
+    fun releaseMutation(token: Long?) {
+        if (token != null && mutation.compareAndSet(token, 0)) readCoordinator.pausePolling(false)
+    }
+    private val authenticationMutex = Mutex()
+    suspend fun invalidateSessionData() = authenticationMutex.withLock {
+        // A late expiry collector must not reset a login that has already replaced it.
+        if (sessionExpired.value) {
+            dataStore.suppressAutoLogin()
+            clearSessionState()
+        }
+    }
+    suspend fun endSession() = authenticationMutex.withLock {
+        dataStore.suppressAutoLogin()
+        clearSessionState()
+        digestAuthInterceptor.clearCredentials()
+    }
+    private val planStore by lazy { SharedPlanStore(sessionScope, { "$sessionGeneration:${dataStore.getRechargeNo()}".takeIf { dataStore.getRechargeNo().isNotBlank() }.orEmpty() }) { queryPlanInfo() } }
+    val planState get() = planStore.state
+    suspend fun ensurePlanInfo() = planStore.load()
+    private suspend fun clearSessionState() = withContext(NonCancellable + Dispatchers.Main.immediate) {
+        finishRebootRecovery()
+        sessionGeneration++
+        operations.reset()
+        mutation.set(0)
+        readCoordinator.reset()
+        snapshots.clear()
+        planStore.reset()
+    }
+    suspend fun login(username: String, password: String): LoginResult {
+        // Do not queue another authentication behind a pending login or logout.
+        if (!authenticationMutex.tryLock()) return LoginResult.Busy
+        var attemptVersion: Long? = null
+        try {
+          return withContext(Dispatchers.IO) {
+            digestAuthInterceptor.clearCredentials()
+            val version = digestAuthInterceptor.sessionVersion()
+            attemptVersion = version
+            var challenge: Triple<String, String, String>? = null
+            val result = authenticate(RouterProtocol.encodeCredential(username), RouterProtocol.encodeCredential(password)) {
+                realm, nonce, qop -> challenge = Triple(realm, nonce, qop)
+            }
+            currentCoroutineContext().ensureActive()
+            if (result == LoginResult.Success) withContext(Dispatchers.Main.immediate) {
+                if (digestAuthInterceptor.sessionVersion() != version) throw CancellationException("Authentication changed")
+                clearSessionState()
+                currentCoroutineContext().ensureActive()
+                val (realm, nonce, qop) = requireNotNull(challenge)
+                if (!digestAuthInterceptor.completeLogin(username, password, realm, nonce, qop, version)) {
+                    throw CancellationException("Authentication changed")
+                }
+                attemptVersion = digestAuthInterceptor.sessionVersion()
+                dataStore.allowAutoLogin()
+            }
+            result
+          }
+        } catch (e: CancellationException) {
+            attemptVersion?.let(digestAuthInterceptor::clearCredentialsIfCurrent)
+            throw e
+        } catch (_: java.net.SocketTimeoutException) {
+            return LoginResult.Timeout
+        } catch (_: java.io.InterruptedIOException) {
+            return LoginResult.Timeout
+        } catch (_: IOException) {
+            return LoginResult.Unreachable
         } catch (e: Exception) {
-            false
+            return LoginResult.InvalidResponse
+        } finally {
+            authenticationMutex.unlock()
+        }
+    }
+
+    private suspend fun authenticate(encodedUsername: String, encodedPassword: String,
+        onSuccess: (String, String, String) -> Unit): LoginResult {
+        val challengeRequest = Request.Builder()
+            .url("http://192.168.1.1/login.cgi")
+            .build()
+        val challengeResponse = okHttpClient.newBuilder()
+            .followRedirects(false)
+            .build()
+            .newCall(challengeRequest).awaitResponse()
+
+        val authHeader = challengeResponse.use { it.header("WWW-Authenticate") }
+        currentCoroutineContext().ensureActive()
+        if (authHeader == null || !authHeader.startsWith("Digest")) return LoginResult.InvalidResponse
+
+        val params = parseDigestHeader(authHeader)
+        val realm = params["realm"]?.takeIf { it.isNotBlank() } ?: return LoginResult.InvalidResponse
+        val nonce = params["nonce"]?.takeIf { it.isNotBlank() } ?: return LoginResult.InvalidResponse
+        val qop = params["qop"] ?: "auth"
+        val nc = "00000001"
+        val cnonce = generateCnonce()
+
+        val ha1 = md5("$encodedUsername:$realm:$encodedPassword")
+        val ha2 = md5("GET:$LOGIN_DIGEST_URI")
+        val response = md5("$ha1:$nonce:$nc:$cnonce:$qop:$ha2")
+
+        val loginUrl = "http://192.168.1.1/login.cgi".toHttpUrl().newBuilder()
+            .addQueryParameter("Action", "Digest")
+            .addEncodedQueryParameter("username", encodedUsername)
+            .addQueryParameter("realm", realm).addQueryParameter("nonce", nonce)
+            .addQueryParameter("response", response).addQueryParameter("qop", qop)
+            .addQueryParameter("cnonce", cnonce).addQueryParameter("temp", "marvell")
+            .addQueryParameter("_", System.currentTimeMillis().toString()).build()
+
+        val authCnonce = generateCnonce()
+        val authHa2 = md5("GET:$XML_ACTION_DIGEST_URI")
+        val authResponse = md5("$ha1:$nonce:$nc:$authCnonce:$qop:$authHa2")
+        val authValue = "Digest username=\"$encodedUsername\", realm=\"$realm\", " +
+            "nonce=\"$nonce\", uri=\"$XML_ACTION_DIGEST_URI\", response=\"$authResponse\", " +
+            "qop=$qop, nc=$nc, cnonce=\"$authCnonce\""
+
+        val loginRequest = Request.Builder()
+            .url(loginUrl)
+            .header("Authorization", authValue)
+            .build()
+        val loginResponse = okHttpClient.newBuilder()
+            .followRedirects(false)
+            .build()
+            .newCall(loginRequest).awaitResponse()
+        return loginResponse.use {
+            val body = it.body?.string().orEmpty()
+            currentCoroutineContext().ensureActive()
+            when {
+                RouterProtocol.loginSucceeded(it.code, body) -> {
+                    onSuccess(realm, nonce, qop)
+                    LoginResult.Success
+                }
+                it.code == 401 || it.code == 403 || RouterProtocol.isAuthenticationFailure(body) -> LoginResult.InvalidCredentials
+                else -> LoginResult.InvalidResponse
+            }
+        }
+    }
+
+    private var rebootRecoveryToken: Long? = null
+
+    fun finishRebootRecovery() {
+        digestAuthInterceptor.endRebootRecovery(rebootRecoveryToken)
+        rebootRecoveryToken = null
+    }
+
+    /** Uses in-memory credentials only; no logout, preference changes or new repository session. */
+    internal suspend fun recoverRebootSession(): Boolean {
+        if (digestAuthInterceptor.rebootRecoveryCredentials() == null || !authenticationMutex.tryLock()) return false
+        try {
+            val credentials = digestAuthInterceptor.rebootRecoveryCredentials() ?: return false
+            var recovered = false
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    authenticate(credentials.encodedUsername, credentials.encodedPassword) { realm, nonce, qop ->
+                        recovered = digestAuthInterceptor.completeRebootRecovery(credentials, realm, nonce, qop)
+                    }
+                } catch (error: CancellationException) { throw error }
+                catch (_: IOException) { LoginResult.Unreachable }
+            }
+            // A real bad-password rejection still ends the session; connection/startup errors do not.
+            if (result == LoginResult.InvalidCredentials) digestAuthInterceptor.invalidateSession(credentials.version)
+            return result == LoginResult.Success && recovered
+        } finally {
+            authenticationMutex.unlock()
         }
     }
 
@@ -107,30 +341,37 @@ class MiFiRepository @Inject constructor(
         return digest.digest(input.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
-    suspend fun getHomepageInfo(): Result<HomepageInfo> = runCatching { api.getHomepageInfo() }
-    suspend fun getStatusInfo(): Result<StatusInfo> = runCatching { api.getStatusInfo() }
-    suspend fun getEngineeringInfo(): Result<EngineeringInfo> = runCatching { api.getEngineeringInfo() }
-    suspend fun getWlanInfo(): Result<WlanInfo> = runCatching { api.getWlanInfo() }
-    suspend fun getWlanSecurityInfo(): Result<WlanSecurityInfo> = runCatching { api.getWlanSecurityInfo() }
-    suspend fun getWanInfo(): Result<WanInfo> = runCatching { api.getWanInfo() }
-    suspend fun getWanPdpContextInfo(): Result<WanPdpContextInfo> = runCatching { api.getWanPdpContextInfo() }
-    suspend fun getApnProfileInfo(): Result<ApnProfileInfo> = runCatching { api.getApnProfileInfo() }
-    suspend fun getDeviceManagementInfo(): Result<DeviceManagementInfo> = runCatching { api.getDeviceManagementInfo() }
-    suspend fun getDhcpInfo(): Result<DhcpInfo> = runCatching { api.getDhcpInfo() }
-    suspend fun getLoginInfo(): Result<LoginInfo> = runCatching { api.getLoginInfo() }
-    suspend fun getFirmwareInfo(): Result<FirmwareInfo> = runCatching { api.getFirmwareInfo() }
-    suspend fun getCustomFwInfo(): Result<CustomFwInfo> = runCatching { api.getCustomFwInfo() }
-    suspend fun getWlanMacFiltersInfo(): Result<WlanMacFiltersInfo> = runCatching { api.getWlanMacFiltersInfo() }
-    suspend fun getWlanWpsInfo(): Result<WpsInfo> = runCatching { api.getWlanWpsInfo() }
-    suspend fun getAccountManagementInfo(): Result<AccountManagementInfo> = runCatching { api.getAccountManagementInfo() }
-    suspend fun getStatisticsInfo(): Result<StatisticsInfo> = runCatching { api.getStatisticsInfo() }
-    suspend fun getSimInfo(): Result<SimInfo> = runCatching { api.getSimInfo() }
-    suspend fun getSmsAuthTerminalList(): Result<SmsAuthTerminalList> = runCatching { api.getSmsAuthTerminalList() }
-    suspend fun logout(): Result<Unit> = runCatching {
-        try {
-            api.logout()
-        } finally {
-            digestAuthInterceptor.clearCredentials()
+    suspend fun getHomepageInfo(fresh: Boolean = false, maxAge: Long = 0): Result<HomepageInfo> {
+        if (fresh) readCoordinator.invalidate("getHomepageInfo")
+        return readCoordinator.read("getHomepageInfo", maxAge)
+    }
+    suspend fun getStatusInfo(maxAge: Long = 0): Result<StatusInfo> = readCoordinator.read("getStatusInfo", maxAge)
+    suspend fun getEngineeringInfo(maxAge: Long = 0): Result<EngineeringInfo> = readCoordinator.read("getEngineeringInfo", maxAge)
+    suspend fun getWlanInfo(maxAge: Long = 0): Result<WlanInfo> = readCoordinator.read("getWlanInfo", maxAge)
+    suspend fun getWlanSecurityInfo(maxAge: Long = 0): Result<WlanSecurityInfo> = readCoordinator.read("getWlanSecurityInfo", maxAge)
+    suspend fun getWanInfo(maxAge: Long = 0): Result<WanInfo> = readCoordinator.read("getWanInfo", maxAge)
+    suspend fun getWanPdpContextInfo(maxAge: Long = 0): Result<WanPdpContextInfo> = readCoordinator.read("getWanPdpContextInfo", maxAge)
+    suspend fun getApnProfileInfo(maxAge: Long = 0): Result<ApnProfileInfo> = readCoordinator.read("getApnProfileInfo", maxAge)
+    suspend fun getDeviceManagementInfo(maxAge: Long = 0): Result<DeviceManagementInfo> = readCoordinator.read("getDeviceManagementInfo", maxAge)
+    suspend fun getDhcpInfo(maxAge: Long = 0): Result<DhcpInfo> = readCoordinator.read("getDhcpInfo", maxAge)
+    suspend fun getLoginInfo(maxAge: Long = 0): Result<LoginInfo> = readCoordinator.read("getLoginInfo", maxAge)
+    suspend fun getFirmwareInfo(maxAge: Long = 0): Result<FirmwareInfo> = readCoordinator.read("getFirmwareInfo", maxAge)
+    suspend fun getCustomFwInfo(maxAge: Long = 0): Result<CustomFwInfo> = readCoordinator.read("getCustomFwInfo", maxAge)
+    suspend fun getWlanMacFiltersInfo(maxAge: Long = 0): Result<WlanMacFiltersInfo> = readCoordinator.read("getWlanMacFiltersInfo", maxAge)
+    suspend fun getWlanWpsInfo(maxAge: Long = 0): Result<WpsInfo> = readCoordinator.read("getWlanWpsInfo", maxAge)
+    suspend fun getAccountManagementInfo(maxAge: Long = 0): Result<AccountManagementInfo> = readCoordinator.read("getAccountManagementInfo", maxAge)
+    suspend fun getStatisticsInfo(maxAge: Long = 0): Result<StatisticsInfo> = readCoordinator.read("getStatisticsInfo", maxAge)
+    suspend fun getSimInfo(maxAge: Long = 0): Result<SimInfo> = readCoordinator.read("getSimInfo", maxAge)
+    suspend fun getSmsAuthTerminalList(maxAge: Long = 0): Result<SmsAuthTerminalList> = readCoordinator.read("getSmsAuthTerminalList", maxAge)
+    suspend fun logout(): Result<Unit> = authenticationMutex.withLock {
+        dataStore.suppressAutoLogin()
+        routerCall {
+            clearSessionState()
+            try {
+                api.logout()
+            } finally {
+                digestAuthInterceptor.clearCredentials()
+            }
         }
     }
 
@@ -139,66 +380,59 @@ class MiFiRepository @Inject constructor(
     }
 
     suspend fun setWlanSecurity(data: Map<String, Any>): Result<ApiResult> =
-        runCatching { api.setWlanSecurity(jsonBody(data)) }
+        routerWrite("getWlanSecurityInfo", "getHomepageInfo", "getWlanWpsInfo") { api.setWlanSecurity(jsonBody(data)) }
 
     suspend fun setWlan(data: Map<String, Any>): Result<ApiResult> =
-        runCatching { api.setWlan(jsonBody(data)) }
+        routerWrite("getWlanInfo", "getHomepageInfo", "getWlanWpsInfo") { api.setWlan(jsonBody(data)) }
 
     suspend fun setWan(data: Map<String, Any>): Result<ApiResult> =
-        runCatching { api.setWan(jsonBody(data)) }
+        routerWrite("getWanInfo", "getHomepageInfo", "getEngineeringInfo", "getWanPdpContextInfo", "getApnProfileInfo") { api.setWan(jsonBody(data)) }
 
     suspend fun setDeviceManagement(data: Map<String, Any>): Result<ApiResult> =
-        runCatching { api.setDeviceManagement(jsonBody(data)) }
+        routerWrite("getDeviceManagementInfo", "getWlanMacFiltersInfo") { api.setDeviceManagement(jsonBody(data)) }
 
     suspend fun setAccountManagement(data: Map<String, Any>): Result<ApiResult> =
-        runCatching { api.setAccountManagement(jsonBody(data)) }
+        routerWrite("getAccountManagementInfo") { api.setAccountManagement(jsonBody(data)) }
 
     suspend fun setLan(data: Map<String, Any>): Result<ApiResult> =
-        runCatching { api.setLan(jsonBody(data)) }
+        routerWrite("getDhcpInfo") { api.setLan(jsonBody(data)) }
 
     suspend fun setWlanMacFilters(data: Map<String, Any>): Result<ApiResult> =
-        runCatching { api.setWlanMacFilters(jsonBody(data)) }
+        routerWrite("getWlanMacFiltersInfo", "getDeviceManagementInfo") { api.setWlanMacFilters(jsonBody(data)) }
 
     suspend fun setStatistics(data: Map<String, Any>): Result<ApiResult> =
-        runCatching { api.setStatistics(jsonBody(data)) }
+        routerWrite("getStatisticsInfo", "getStatusInfo") { api.setStatistics(jsonBody(data)) }
 
     suspend fun setCustomFw(data: Map<String, Any>): Result<ApiResult> =
-        runCatching { api.setCustomFw(jsonBody(data)) }
+        routerWrite("getCustomFwInfo") { api.setCustomFw(jsonBody(data)) }
 
-    suspend fun restartDevice(): Result<Boolean> = withContext(Dispatchers.IO) {
-        try {
-            api.restartDevice()
-            Result.success(true)
-        } catch (e: java.net.SocketException) {
-            Result.success(true)
-        } catch (e: Exception) {
-            Result.failure(e)
+    suspend fun restartDevice(): Result<Boolean> {
+        rebootRecoveryToken = digestAuthInterceptor.beginRebootRecovery()
+        val result = try {
+            routerCall { api.restartDevice(); true }
+        } catch (error: CancellationException) {
+            finishRebootRecovery()
+            throw error
         }
+        if (result.isFailure && !com.flymero.mifimanager.data.api.isUncertainWriteFailure(result.exceptionOrNull())) {
+            finishRebootRecovery()
+        }
+        return result
     }
 
-    suspend fun restoreFactory(): Result<Boolean> = withContext(Dispatchers.IO) {
-        try {
-            api.restoreFactory()
-            Result.success(true)
-        } catch (e: java.net.SocketException) {
-            Result.success(true)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+    suspend fun restoreFactory(): Result<Boolean> = routerCall { api.restoreFactory(); true }
 
     suspend fun blockDevice(mac: String): Result<ApiResult> =
-        runCatching { api.setDeviceManagement(jsonBody(mapOf("action" to "2", "mac" to mac))) }
+        routerWrite("getDeviceManagementInfo", "getWlanMacFiltersInfo") { api.setDeviceManagement(jsonBody(mapOf("action" to "2", "mac" to mac))) }
 
     suspend fun unblockDevice(mac: String): Result<ApiResult> =
-        runCatching { api.setDeviceManagement(jsonBody(mapOf("action" to "3", "mac" to mac))) }
+        routerWrite("getDeviceManagementInfo", "getWlanMacFiltersInfo") { api.setDeviceManagement(jsonBody(mapOf("action" to "3", "mac" to mac))) }
 
     suspend fun toggleCellular(connect: Boolean): Result<ApiResult> =
-        runCatching {
+        routerWrite("getWanInfo", "getHomepageInfo", "getEngineeringInfo", "getWanPdpContextInfo", "getApnProfileInfo") {
             if (connect) {
                 api.setWan(jsonBody(mapOf(
-                    "connect_disconnect" to "cellular",
-                    "connect_mode" to "0"
+                    "connect_disconnect" to "cellular"
                 )))
             } else {
                 api.setWan(jsonBody(mapOf(
@@ -208,36 +442,46 @@ class MiFiRepository @Inject constructor(
         }
 
     suspend fun sendSmsAuth(phoneNum: String, mac: String): Result<SmsAuthResult> =
-        runCatching { api.smsAuthSendSms(jsonBody(mapOf("phoneNum" to phoneNum, "mac" to mac))) }
+        routerCall { api.smsAuthSendSms(jsonBody(mapOf("phoneNum" to phoneNum, "mac" to mac))) }
 
     suspend fun verifySmsAuth(phoneNum: String, mac: String, code: String): Result<SmsAuthResult> =
-        runCatching {
+        routerWrite("getSmsAuthTerminalList", "getDeviceManagementInfo") {
             api.smsAuthVerify(jsonBody(mapOf(
                 "phoneNum" to phoneNum, "mac" to mac, "verifyCode" to code
             )))
         }
 
     suspend fun setSimConfig(switchMode: String, soleSimId: String? = null): Result<ApiResult> =
-        runCatching {
+        routerWrite("getSimInfo", "getHomepageInfo", "getEngineeringInfo", "getWanPdpContextInfo", "getApnProfileInfo") {
             val data = mutableMapOf<String, Any>("switch_mode" to switchMode)
             if (soleSimId != null) data["sole_sim_id"] = soleSimId
             api.setSimConfig(jsonBody(data))
         }
 
     suspend fun clearTrafficStats(): Result<ApiResult> =
-        runCatching { api.setStatistics(jsonBody(mapOf("reset" to "1"))) }
+        routerWrite("getStatisticsInfo", "getStatusInfo") { api.setStatistics(jsonBody(mapOf("reset" to "1"))) }
 
-    suspend fun setMacBlacklistEnabled(currentInfo: WlanMacFiltersInfo, enabled: Boolean): Result<ApiResult> =
-        setWlanMacFilters(
+    suspend fun setMacBlacklistEnabled(currentInfo: WlanMacFiltersInfo, enabled: Boolean): Result<ApiResult> {
+        if (!currentInfo.isBlacklistMode()) return Result.failure(IllegalStateException("当前不是黑名单模式，请先在管理页确认过滤模式"))
+        if (enabled && !RouterValidation.isMac(currentInfo.currentDeviceMac))
+            return Result.failure(IllegalStateException("无法识别当前设备，请刷新后重试"))
+        if (enabled && currentInfo.denyList.any { normalizeMacAddress(it.mac) == currentInfo.normalizedCurrentDeviceMac() })
+            return Result.failure(IllegalArgumentException("黑名单包含当前设备，不能启用"))
+        return setWlanMacFilters(
             linkedMapOf(
                 "enable" to if (enabled) "1" else "0",
                 "mode" to "2",
                 "deny_list" to currentInfo.blacklistEntries().map { mapOf("mac" to it.mac) }
             )
         )
+    }
 
     suspend fun addMacToBlacklist(currentInfo: WlanMacFiltersInfo, mac: String): Result<ApiResult> {
+        if (!currentInfo.isBlacklistMode()) return Result.failure(IllegalStateException("当前不是黑名单模式"))
+        if (!RouterValidation.isMac(mac)) return Result.failure(IllegalArgumentException("MAC 地址无效"))
         val normalizedMac = normalizeMacAddress(mac)
+        if (normalizedMac == currentInfo.normalizedCurrentDeviceMac())
+            return Result.failure(IllegalArgumentException("不能将当前设备加入黑名单"))
         val entries = currentInfo.blacklistEntries().map { it.mac.uppercase() }.toMutableList()
         if (entries.any { it.equals(normalizedMac, ignoreCase = true) }) {
             return Result.success(ApiResult(result = "success"))
@@ -253,6 +497,7 @@ class MiFiRepository @Inject constructor(
     }
 
     suspend fun removeMacFromBlacklist(currentInfo: WlanMacFiltersInfo, index: Int): Result<ApiResult> {
+        if (!currentInfo.isBlacklistMode()) return Result.failure(IllegalStateException("当前不是黑名单模式"))
         val entry = currentInfo.blacklistEntries().getOrNull(index)
             ?: return Result.failure(IllegalArgumentException("Invalid blacklist index"))
         val deleteIndex = entry.index.ifBlank { index.toString() }
@@ -265,15 +510,22 @@ class MiFiRepository @Inject constructor(
         )
     }
 
-    suspend fun changePassword(username: String, newPassword: String): Result<ApiResult> =
-        runCatching {
-            api.setAccountManagement(jsonBody(mapOf(
+    suspend fun changePassword(newPassword: String): Result<ApiResult> =
+        routerWrite("getAccountManagementInfo") {
+            val username = digestAuthInterceptor.currentUsername()
+            require(username.isNotBlank()) { "无法确定当前账号，请重新登录" }
+            val result = api.setAccountManagement(jsonBody(mapOf(
                 "account_action" to "1",
                 "router_user_list" to listOf(mapOf(
                     "username" to encodeValue(username),
                     "password" to encodeValue(newPassword)
                 ))
             )))
+            if (result.isSuccess) {
+                digestAuthInterceptor.clearCredentials()
+                dataStore.clearLoginCredentials()
+            }
+            result
         }
 
     suspend fun saveWifiSecurity(
@@ -282,7 +534,8 @@ class MiFiRepository @Inject constructor(
         password: String,
         mode: String,
         ssidBroadcast: Boolean
-    ): Result<ApiResult> = runCatching {
+    ): Result<ApiResult> = routerWrite("getWlanSecurityInfo", "getHomepageInfo", "getWlanWpsInfo") {
+        RouterValidation.wifiSecurityError(currentSecurityInfo, ssid, password, mode)?.let { throw IllegalArgumentException(it) }
         val data = linkedMapOf<String, Any>(
             "ssid" to currentSecurityInfo.encodeSsid(ssid),
             "ssid_bcast" to if (ssidBroadcast) "1" else "0",
@@ -325,7 +578,7 @@ class MiFiRepository @Inject constructor(
         channel: String = currentWlanInfo.channel,
         bandwidth: String = currentWlanInfo.bandwidth,
         maxClients: String = currentWlanInfo.maxClients
-    ): Result<ApiResult> = runCatching {
+    ): Result<ApiResult> = routerWrite("getWlanInfo", "getHomepageInfo", "getWlanWpsInfo") {
         val data = linkedMapOf<String, Any>(
             "wlan_enable" to if (wlanEnable) "1" else "0",
             "rf_band" to currentWlanInfo.rfBand,
@@ -349,7 +602,7 @@ class MiFiRepository @Inject constructor(
             )
         )
 
-    suspend fun setNetworkMode(currentWanInfo: WanInfo, mode: String): Result<ApiResult> = runCatching {
+    suspend fun setNetworkMode(currentWanInfo: WanInfo, mode: String): Result<ApiResult> = routerWrite("getWanInfo", "getHomepageInfo", "getEngineeringInfo", "getWanPdpContextInfo", "getApnProfileInfo") {
         val data = linkedMapOf<String, Any>(
             "NW_mode" to mode,
             "NW_mode_action" to "1"
@@ -387,7 +640,7 @@ class MiFiRepository @Inject constructor(
         authType: String,
         username: String,
         password: String
-    ): Result<ApiResult> = runCatching {
+    ): Result<ApiResult> = routerWrite("getWanInfo", "getHomepageInfo", "getEngineeringInfo", "getWanPdpContextInfo", "getApnProfileInfo") {
         val existing = currentInfo.profileList.firstOrNull { it.profileName == profileName }
         val profile = apnProfilePayload(
             profileName = profileName,
@@ -402,9 +655,9 @@ class MiFiRepository @Inject constructor(
         api.setWan(jsonBody(linkedMapOf("profile_list" to listOf(profile))))
     }
 
-    suspend fun setDefaultApn(currentInfo: ApnProfileInfo, profileName: String): Result<ApiResult> = runCatching {
+    suspend fun setDefaultApn(currentInfo: ApnProfileInfo, profileName: String): Result<ApiResult> = routerWrite("getWanInfo", "getHomepageInfo", "getEngineeringInfo", "getWanPdpContextInfo", "getApnProfileInfo") {
         val selected = currentInfo.profileList.firstOrNull { it.profileName == profileName }
-            ?: return@runCatching ApiResult()
+            ?: return@routerWrite ApiResult()
         val current = currentInfo.profileList.firstOrNull { it.isEnabled() }
         val profiles = mutableListOf<Map<String, Any>>()
         profiles += apnProfilePayload(
@@ -464,7 +717,7 @@ class MiFiRepository @Inject constructor(
         "paswd4g" to password
     )
 
-    private fun encodeValue(value: String): String = java.net.URLEncoder.encode(value, Charsets.UTF_8.name())
+    private fun encodeValue(value: String): String = RouterProtocol.encodeCredential(value)
 
     private fun normalizeMacAddress(value: String): String =
         value.trim().replace('-', ':').uppercase()
@@ -503,40 +756,31 @@ class MiFiRepository @Inject constructor(
         PlanProvider("jingle", "晶乐", "http://cxhy.hengheiot.com")
     )
 
-    private var cachedPlanProviderRechargeNo: String? = null
-    private var cachedPlanProviderKey: String? = null
-
     private fun getCachedPlanProvider(rechargeNo: String): PlanProvider? {
-        if (cachedPlanProviderRechargeNo == rechargeNo) {
-            cachedPlanProviderKey?.let { key -> return planProviders.firstOrNull { it.key == key } }
-        }
-
         val prefs = dataStore.context.getSharedPreferences("mifi_prefs", android.content.Context.MODE_PRIVATE)
         val savedRechargeNo = prefs.getString("plan_provider_recharge_no", null)
         val savedKey = prefs.getString("plan_provider_key", null)
         if (savedRechargeNo == rechargeNo && savedKey != null) {
-            cachedPlanProviderRechargeNo = savedRechargeNo
-            cachedPlanProviderKey = savedKey
             return planProviders.firstOrNull { it.key == savedKey }
         }
 
-        val legacyUrl = prefs.getString("plan_api_url", null)
-        return legacyUrl?.let { url ->
-            planProviders.firstOrNull { provider ->
-                url.contains(provider.baseUrl.removePrefix("http://").removePrefix("https://")) ||
-                    (provider.key == "xuanxiao" && url.contains("bcdc.ruijiadashop.cn"))
-            }
+        // A legacy URL has no query-number binding and cannot identify this number's provider.
+        return null
+    }
+
+    private fun requirePlanIdentity(rechargeNo: String, requestGeneration: Long) {
+        if (requestGeneration != sessionGeneration || rechargeNo != dataStore.getRechargeNo()) {
+            throw CancellationException("Plan identity changed")
         }
     }
 
-    private fun savePlanProvider(rechargeNo: String, provider: PlanProvider) {
-        cachedPlanProviderRechargeNo = rechargeNo
-        cachedPlanProviderKey = provider.key
+    private fun savePlanProvider(rechargeNo: String, provider: PlanProvider, requestGeneration: Long) = synchronized(dataStore) {
+        requirePlanIdentity(rechargeNo, requestGeneration)
         dataStore.context.getSharedPreferences("mifi_prefs", android.content.Context.MODE_PRIVATE)
             .edit()
             .putString("plan_provider_recharge_no", rechargeNo)
             .putString("plan_provider_key", provider.key)
-            .putString("plan_api_url", provider.loginCardUrl)
+            .remove("plan_api_url")
             .apply()
     }
 
@@ -554,10 +798,10 @@ class MiFiRepository @Inject constructor(
             .toRequestBody("application/json".toMediaType())
 
     private fun orderListBody(rechargeNo: String): okhttp3.RequestBody =
-        gson.toJson(mapOf("dev_no" to rechargeNo))
+        gson.toJson(PlanRequestSigning.orderParameters(rechargeNo))
             .toRequestBody("application/json".toMediaType())
 
-    private fun makePlanRequest(url: String, body: okhttp3.RequestBody): String {
+    private suspend fun makePlanRequest(url: String, body: okhttp3.RequestBody): String {
         var requestUrl = url
         var redirectCount = 0
 
@@ -571,7 +815,7 @@ class MiFiRepository @Inject constructor(
                 .followRedirects(false)
                 .build()
                 .newCall(request)
-                .execute()
+                .awaitResponse()
 
             response.use {
                 if (it.code in 301..308) {
@@ -591,27 +835,32 @@ class MiFiRepository @Inject constructor(
         runCatching { java.net.URI(baseUrl).resolve(location).toString() }
             .getOrElse { location }
 
-    private fun requestPlanInfo(provider: PlanProvider, rechargeNo: String): PlanLoginResponse {
+    private suspend fun requestPlanInfo(provider: PlanProvider, rechargeNo: String): PlanLoginResponse {
         val json = makePlanRequest(provider.loginCardUrl, planLoginBody(rechargeNo))
-        return gson.fromJson(json, PlanLoginResponse::class.java)
-            ?: PlanLoginResponse(code = 0, msg = "套餐服务返回为空")
+        return PlanResponseParser.plan(json)
     }
 
-    private fun requestOrderList(provider: PlanProvider, rechargeNo: String): OrderListResponse {
+    private suspend fun requestOrderList(provider: PlanProvider, rechargeNo: String): OrderListResponse {
         val json = makePlanRequest(provider.orderListUrl, orderListBody(rechargeNo))
-        return gson.fromJson(json, OrderListResponse::class.java)
-            ?: OrderListResponse(code = 0, msg = "订单服务返回为空")
+        return PlanResponseParser.orders(json)
     }
 
-    private fun discoverPlanProvider(rechargeNo: String): PlanProviderDiscovery {
+    private suspend fun discoverPlanProvider(rechargeNo: String, requestGeneration: Long): PlanProviderDiscovery {
         var hasServiceResponse = false
 
         candidatePlanProviders(rechargeNo).forEach { provider ->
-            val response = runCatching { requestPlanInfo(provider, rechargeNo) }.getOrNull()
+            currentCoroutineContext().ensureActive()
+            requirePlanIdentity(rechargeNo, requestGeneration)
+            val response = try { requestPlanInfo(provider, rechargeNo) }
+                catch (e: CancellationException) { throw e } catch (e: Exception) { null }
                 ?: return@forEach
             hasServiceResponse = true
-            if (response.isSuccess) {
-                savePlanProvider(rechargeNo, provider)
+            currentCoroutineContext().ensureActive()
+            requirePlanIdentity(rechargeNo, requestGeneration)
+            val echoedNumber = response.data?.equipment?.devNo?.trim().orEmpty()
+            if (response.isSuccess && response.data != null &&
+                (echoedNumber.isEmpty() || echoedNumber == rechargeNo)) {
+                savePlanProvider(rechargeNo, provider, requestGeneration)
                 return PlanProviderDiscovery(provider, response)
             }
         }
@@ -624,30 +873,48 @@ class MiFiRepository @Inject constructor(
         return PlanProviderDiscovery(response = PlanLoginResponse(code = 0, msg = message))
     }
 
-    suspend fun getPlanInfo(): Result<PlanLoginResponse> = withContext(Dispatchers.IO) {
+    suspend fun getPlanInfo(): Result<PlanLoginResponse> = planStore.load(manual = true)
+
+    private suspend fun queryPlanInfo(): Result<PlanLoginResponse> = withContext(Dispatchers.IO) {
         try {
+            val requestGeneration = sessionGeneration
             val rechargeNo = dataStore.getRechargeNo()
             if (rechargeNo.isEmpty()) return@withContext Result.failure(Exception("未设置充值号"))
-            Result.success(discoverPlanProvider(rechargeNo).response)
-        } catch (e: Exception) {
+            Result.success(discoverPlanProvider(rechargeNo, requestGeneration).response)
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
     suspend fun getOrderList(): Result<OrderListResponse> = withContext(Dispatchers.IO) {
         try {
+            val requestGeneration = sessionGeneration
             val rechargeNo = dataStore.getRechargeNo()
             if (rechargeNo.isEmpty()) return@withContext Result.failure(Exception("未设置充值号"))
-            val discovery = discoverPlanProvider(rechargeNo)
-            val provider = discovery.provider
+            val provider = getCachedPlanProvider(rechargeNo)
             if (provider == null) {
                 return@withContext Result.success(
-                    OrderListResponse(code = 0, msg = discovery.response.msg)
+                    OrderListResponse(code = 0, msg = "请先刷新首页套餐")
                 )
             }
-            Result.success(requestOrderList(provider, rechargeNo))
-        } catch (e: Exception) {
+            val response = requestOrderList(provider, rechargeNo)
+            currentCoroutineContext().ensureActive()
+            requirePlanIdentity(rechargeNo, requestGeneration)
+            Result.success(response)
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
             Result.failure(e)
         }
     }
+}
+
+private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { continuation ->
+    continuation.invokeOnCancellation { cancel() }
+    enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+            if (!continuation.isCancelled) continuation.resumeWithException(e)
+        }
+        override fun onResponse(call: Call, response: Response) {
+            continuation.resume(response) { _, value, _ -> value.close() }
+        }
+    })
 }

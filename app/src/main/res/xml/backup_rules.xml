@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="sharedpref" path="mifi_credentials.xml" />
+    <!-- Legacy versions stored plaintext credentials here, possibly before migration runs. -->
+    <exclude domain="sharedpref" path="mifi_prefs.xml" />
+</full-backup-content>

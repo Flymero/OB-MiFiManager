@@ -22,8 +22,8 @@ enum class DashboardCardType(val id: String, val title: String) {
 
         fun normalize(ids: List<String>): List<DashboardCardType> {
             val savedCards = ids.mapNotNull(::fromId).distinct()
-            val missingCards = defaultOrder.filterNot { it in savedCards }
-            return (savedCards + missingCards).ifEmpty { defaultOrder }
+            // Missing cards may have been removed deliberately; only an empty layout resets.
+            return savedCards.ifEmpty { defaultOrder }
         }
     }
 }

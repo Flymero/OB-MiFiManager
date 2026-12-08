@@ -1,5 +1,8 @@
 package com.flymero.mifimanager.ui.devices
 
+import com.flymero.mifimanager.ui.theme.SheetSystemBarsEffect
+import com.flymero.mifimanager.ui.components.ExpressiveRefreshBox
+import com.flymero.mifimanager.ui.components.PageActivityEffect
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -24,9 +27,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -59,8 +60,8 @@ import com.flymero.mifimanager.ui.components.DeviceListItem
 import com.flymero.mifimanager.ui.components.DeviceMenuItem
 import com.flymero.mifimanager.ui.components.InfoRow
 import com.flymero.mifimanager.ui.components.KeyValueRow
+import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 import com.flymero.mifimanager.ui.components.SectionCard
-import com.flymero.mifimanager.ui.theme.ErrorLight
 import com.flymero.mifimanager.ui.theme.Success
 import com.flymero.mifimanager.ui.theme.mifiDefaultSpatialSpec
 import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
@@ -77,6 +78,13 @@ fun DevicesScreen(
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var selectedDevice by remember { mutableStateOf<ClientDevice?>(null) }
+    val detailDevice = selectedDevice?.let { selected ->
+        state.deviceInfo.clientList.firstOrNull { it.mac.equals(selected.mac, ignoreCase = true) }
+    }?.takeIf { state.devicesReady }
+    LaunchedEffect(selectedDevice?.mac, detailDevice) {
+        if (selectedDevice != null && detailDevice == null) selectedDevice = null
+    }
+    PageActivityEffect(key = selectedDevice?.mac) { viewModel.setActive(it, selectedDevice != null) }
     val pagerState = rememberPagerState(pageCount = { 4 })
     val scope = rememberCoroutineScope()
 
@@ -89,7 +97,7 @@ fun DevicesScreen(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
-        ) { CircularProgressIndicator() }
+        ) { MiFiLoadingIndicator() }
         return
     }
 
@@ -102,12 +110,13 @@ fun DevicesScreen(
         .filter { history -> allClients.none { it.mac.equals(history.mac, ignoreCase = true) } }
 
     val tabTitles = listOf(
-        "全部 ${allClients.size}",
-        "在线设备 ${onlineDevices.size}",
-        "已屏蔽 ${blockedDevices.size}",
-        "离线设备 ${offlineDevices.size}"
+        "全部 ${if (state.devicesReady) allClients.size else "--"}",
+        "在线设备 ${if (state.devicesReady) onlineDevices.size else "--"}",
+        "已屏蔽 ${if (state.devicesReady) blockedDevices.size else "--"}",
+        "离线设备 ${if (state.devicesReady) offlineDevices.size else "--"}"
     )
 
+    ExpressiveRefreshBox(refreshing = state.isRefreshing, onRefresh = { viewModel.refresh() }, enabled = !state.isActing) {
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -123,20 +132,13 @@ fun DevicesScreen(
                 Text(text = "设备管理", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     IconButton(
+                        shapes = IconButtonDefaults.shapes(),
                         onClick = onNavigateToAuth,
                         colors = IconButtonDefaults.iconButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
                         )
                     ) {
                         Icon(Icons.Default.Security, contentDescription = "上网认证")
-                    }
-                    IconButton(
-                        onClick = { viewModel.refresh() },
-                        colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
-                        )
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "刷新")
                     }
                 }
             }
@@ -196,7 +198,7 @@ fun DevicesScreen(
                                 }
                             }
                             items(blockedDevices, key = { it.mac }) { device ->
-                                ClientDeviceItem(device, "已屏蔽", ErrorLight, true, currentDeviceMac, context, viewModel) {
+                                ClientDeviceItem(device, "已屏蔽", MaterialTheme.colorScheme.onErrorContainer, true, currentDeviceMac, context, viewModel) {
                                     selectedDevice = device
                                 }
                             }
@@ -212,7 +214,7 @@ fun DevicesScreen(
                             }
                         }
                         2 -> items(blockedDevices, key = { it.mac }) { device ->
-                            ClientDeviceItem(device, "已屏蔽", ErrorLight, true, currentDeviceMac, context, viewModel) {
+                            ClientDeviceItem(device, "已屏蔽", MaterialTheme.colorScheme.onErrorContainer, true, currentDeviceMac, context, viewModel) {
                                 selectedDevice = device
                             }
                         }
@@ -250,9 +252,11 @@ fun DevicesScreen(
             }
         }
     }
+    }
 
-    selectedDevice?.let { device ->
+    detailDevice?.let { device ->
         ModalBottomSheet(onDismissRequest = { selectedDevice = null }) {
+            SheetSystemBarsEffect()
             DeviceTrafficDetailSheet(device = device, context = context)
         }
     }
@@ -325,6 +329,9 @@ private fun ClientDeviceItem(
     viewModel: DevicesViewModel,
     onOpenDetails: () -> Unit
 ) {
+    val state by viewModel.state.collectAsState()
+    val canAct = state.devicesReady && state.macFiltersReady && currentDeviceMac.isNotBlank() &&
+        !state.isActing && !state.isRefreshing
     val isCurrentDevice = currentDeviceMac.isNotBlank() && device.mac.trim().replace('-', ':').uppercase() == currentDeviceMac
     DeviceListItem(
         name = device.decodedName(),
@@ -342,13 +349,16 @@ private fun ClientDeviceItem(
                 Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
             }))
             if (isBlocked) {
-                add(DeviceMenuItem("解除屏蔽", { viewModel.unblockDevice(device.mac) }))
+                add(DeviceMenuItem("解除屏蔽", { viewModel.unblockDevice(device.mac) },
+                    enabled = canAct, loading = state.isActing, dismissOnClick = false))
             } else {
                 add(
                     DeviceMenuItem(
                         label = "屏蔽设备",
                         onClick = { viewModel.blockDevice(device.mac) },
-                        enabled = !isCurrentDevice
+                        enabled = !isCurrentDevice && canAct,
+                        loading = state.isActing,
+                        dismissOnClick = false
                     )
                 )
             }

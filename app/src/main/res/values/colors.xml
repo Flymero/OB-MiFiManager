@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#1565C0</color>
+    <!-- Branded Material surface / primary pair; no white tile behind the launch icon. -->
+    <color name="splash_surface_light">#F9F9FF</color>
+    <color name="splash_surface_dark">#111318</color>
+    <color name="splash_primary_light">#2F5DA8</color>
+    <color name="splash_primary_dark">#B3C7FF</color>
+    <color name="splash_surface">@color/splash_surface_light</color>
+    <color name="splash_primary">@color/splash_primary_light</color>
 </resources>

@@ -81,7 +81,11 @@ Toggle dark mode from the login page or device management page (top-right icon).
 
 ## Build
 
-The project uses GitHub Actions for CI/CD. Push code or create a tag to trigger a build:
+Build requirements: JDK 17, Android SDK Platform 37.0, and Android SDK Build Tools 36.0.0. The Gradle Wrapper uses Gradle 9.3.1 with Android Gradle Plugin 9.1.1. Compose dependencies use BOM 2026.11.01, including Material 3 1.5.0.
+
+Set `sdk.dir` in the untracked `local.properties` file to your Android SDK location. On Windows, use `gradlew.bat` in place of `./gradlew`.
+
+The project uses GitHub Actions for CI/CD. Run the workflow manually or push a version tag to trigger a build:
 
 ```bash
 # Create a release (auto-published to GitHub Releases)
@@ -93,14 +97,15 @@ Local build:
 
 ```bash
 ./gradlew assembleDebug    # Debug build
-./gradlew assembleRelease  # Unsigned release build (minified + shrunk)
+./gradlew assembleRelease  # Debug-signed release build (minified + shrunk)
+./gradlew :app:lintDebug   # Android static checks
 ```
 
 ## Download
 
 Go to the [Releases](https://github.com/Flymero/OB-MiFiManager/releases) page to download the latest APK.
 
-**Note**: Release APKs are unsigned. You need to sign the APK yourself before installation (using `apksigner`, MT Manager, or similar tools). Alternatively, build the debug variant locally for development use.
+**Note**: Release builds currently use the Android debug signing configuration. Local and CI debug keystores can differ, so APKs built in different environments may not install as updates to each other.
 
 ## Permissions
 

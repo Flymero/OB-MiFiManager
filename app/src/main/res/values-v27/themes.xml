@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Base.Theme.MiFiManager" parent="Base.V26.Theme.MiFiManager">
+        <item name="android:windowLightNavigationBar">?attr/mifiLightSystemBars</item>
+    </style>
+    <style name="Base.Theme.MiFiManager.Starting" parent="Base.V26.Theme.MiFiManager.Starting">
+        <item name="android:windowLightNavigationBar">?attr/mifiLightSystemBars</item>
+    </style>
+</resources>

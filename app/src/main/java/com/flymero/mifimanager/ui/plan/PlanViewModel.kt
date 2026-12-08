@@ -24,23 +24,10 @@ class PlanViewModel @Inject constructor(
     private val _state = MutableStateFlow(PlanState())
     val state: StateFlow<PlanState> = _state
 
-    init { refresh() }
-
-    fun refresh() {
+    init {
         viewModelScope.launch {
-            val result = repository.getPlanInfo()
-            if (result.isSuccess && result.getOrNull()?.isSuccess == true) {
-                _state.value = PlanState(
-                    planInfo = result.getOrNull()?.data,
-                    isLoading = false
-                )
-            } else {
-                _state.value = PlanState(
-                    isLoading = false,
-                    error = result.getOrNull()?.msg?.ifBlank { null }
-                        ?: result.exceptionOrNull()?.message
-                        ?: "查询失败"
-                )
+            repository.planState.collect { shared ->
+                _state.value = PlanState(shared.info, shared.refreshing, shared.error)
             }
         }
     }

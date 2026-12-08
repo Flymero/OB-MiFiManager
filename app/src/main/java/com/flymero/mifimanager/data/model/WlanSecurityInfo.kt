@@ -32,6 +32,7 @@ data class WlanSecurityInfo(
             "WPA3-SAE" -> wpa3Sae?.key ?: ""
             "WPA2-WPA3" -> wpa2Wpa3?.key ?: ""
             "WAPI-PSK" -> wapiPsk?.key ?: ""
+            "WEP" -> wep?.key1 ?: ""
             else -> ""
         }
     }

@@ -36,6 +36,44 @@ data class LteInfo(
     @SerializedName("ulPeakThroughPut") val ulPeakThroughPut: String = "",
     @SerializedName("txPower") val txPower: String = ""
 ) {
+    // These offsets are specific to engineering_info.lte, not status_info.rssi.
+    fun rsrpDbm(): Double? = encodedMetric(rsrp)?.minus(141)
+    fun rsrqDb(): Double? = encodedMetric(rsrq)?.let { -20 + it / 2 }
+    fun rssiDbm(): Double? = encodedMetric(rssi)?.minus(128)
+    fun sinrDb(): Double? = sinr.toDoubleOrNull()?.takeIf { it.isFinite() && it in -50.0..100.0 }
+    fun formattedMnc(): String = mnc.takeIf { it.isNotBlank() }
+        ?.padStart(lenOfMnc.toIntOrNull()?.takeIf { it in 2..3 } ?: mnc.length, '0') ?: "--"
+
+    fun signalScore(): Int? {
+        val power = rsrpDbm() ?: return null
+        val quality = rsrqDb() ?: return null
+        val noise = sinrDb() ?: return null
+        val powerScore = when {
+            power >= -80 -> 40
+            power >= -90 -> 34
+            power >= -100 -> 28
+            power >= -110 -> 20
+            power >= -120 -> 12
+            else -> 6
+        }
+        val qualityScore = when {
+            quality >= -8 -> 25
+            quality >= -11 -> 20
+            quality >= -15 -> 12
+            else -> 6
+        }
+        val noiseScore = when {
+            noise >= 20 -> 35
+            noise >= 13 -> 28
+            noise >= 0 -> 18
+            else -> 8
+        }
+        return powerScore + qualityScore + noiseScore
+    }
+
+    private fun encodedMetric(value: String): Double? = value.toIntOrNull()
+        ?.takeIf { it in 0..254 }?.toDouble()
+
     fun bandwidthMhz(): String = when (dlBandwidth) {
         "0" -> "1.4 MHz"
         "1" -> "3 MHz"

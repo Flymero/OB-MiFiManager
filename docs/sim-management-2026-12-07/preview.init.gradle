@@ -1,0 +1,13 @@
+gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        project.plugins.withId('com.android.application') {
+            project.androidComponents.finalizeDsl { android ->
+                def probeDir = new File(project.rootProject.projectDir, 'docs/sim-management-2026-12-07/probe')
+                android.defaultConfig.applicationId = 'com.flymero.mifimanager.simpreview'
+                android.sourceSets.getByName('debug').kotlin.srcDir(probeDir)
+                android.sourceSets.getByName('debug').manifest.srcFile(new File(probeDir, 'AndroidManifest.xml'))
+            }
+            project.layout.buildDirectory.set(new File(project.rootProject.projectDir, 'docs/sim-management-2026-12-07/probe-build'))
+        }
+    }
+}

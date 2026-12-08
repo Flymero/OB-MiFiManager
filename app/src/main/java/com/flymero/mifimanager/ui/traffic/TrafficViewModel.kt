@@ -5,7 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.flymero.mifimanager.data.model.StatisticsInfo
 import com.flymero.mifimanager.data.repository.MiFiRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -26,21 +26,24 @@ class TrafficViewModel @Inject constructor(
     val state: StateFlow<TrafficState> = _state
 
     init {
-        startPolling()
+        repository.observeReadFailures(viewModelScope) { failed ->
+            if ("*" in failed || "getStatisticsInfo" in failed) _state.value = _state.value.copy(stats = StatisticsInfo(), isLoading = false)
+        }
     }
 
-    private fun startPolling() {
-        viewModelScope.launch {
-            while (true) {
-                refresh()
-                delay(3000)
+    private var polling: Job? = null
+    fun setActive(active: Boolean) {
+        polling?.cancel()
+        if (active) polling = viewModelScope.launch {
+            repository.observeRead<StatisticsInfo>("getStatisticsInfo", 10_000).collect {
+                _state.value = _state.value.copy(stats = it.getOrDefault(StatisticsInfo()), isLoading = false)
             }
         }
     }
 
     private suspend fun refresh() {
         val result = repository.getStatisticsInfo()
-        val newStats = result.getOrDefault(_state.value.stats)
+        val newStats = result.getOrDefault(StatisticsInfo())
         if (newStats != _state.value.stats || _state.value.isLoading) {
             _state.value = _state.value.copy(
                 stats = newStats,
@@ -53,7 +56,7 @@ class TrafficViewModel @Inject constructor(
         viewModelScope.launch {
             val result = repository.clearTrafficStats()
             _state.value = _state.value.copy(
-                actionResult = if (result.getOrNull()?.isSuccess == true) "流量统计已清零" else "操作失败"
+                actionResult = if (result.getOrNull()?.isSuccess == true) "流量已清零" else "清零失败"
             )
             refresh()
         }

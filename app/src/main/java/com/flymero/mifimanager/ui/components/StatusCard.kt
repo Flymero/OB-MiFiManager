@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,7 +47,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.flymero.mifimanager.ui.theme.AppColors
 import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
 import com.flymero.mifimanager.ui.theme.mifiFastSpatialSpec
 
@@ -54,10 +54,15 @@ import com.flymero.mifimanager.ui.theme.mifiFastSpatialSpec
 fun SectionCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
+    pressFeedbackEnabled: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Card(
-        modifier = modifier.pressable(onClick),
+        modifier = if (pressFeedbackEnabled) {
+            modifier.cardPressFeedback(shape = MaterialTheme.shapes.extraLarge, onClick = onClick)
+        } else {
+            modifier.pressable(onClick)
+        },
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = MaterialTheme.shapes.extraLarge,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
@@ -132,6 +137,7 @@ fun KeyValueRow(
             ) {
                 onCopy?.let {
                     IconButton(
+                        shapes = IconButtonDefaults.shapes(),
                         onClick = it,
                         modifier = Modifier.size(28.dp),
                         colors = IconButtonDefaults.iconButtonColors(
@@ -283,7 +289,9 @@ fun StatusCard(
 data class DeviceMenuItem(
     val label: String,
     val onClick: () -> Unit,
-    val enabled: Boolean = true
+    val enabled: Boolean = true,
+    val loading: Boolean = false,
+    val dismissOnClick: Boolean = true
 )
 
 @Composable
@@ -300,6 +308,11 @@ fun DeviceListItem(
     extraInfo: String? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val menuBusy = menuItems.any { it.loading }
+    LaunchedEffect(menuBusy) {
+        // A write keeps its menu visible through the existing readback confirmation.
+        if (!menuBusy) expanded = false
+    }
     val containerColor by animateColorAsState(
         targetValue = if (isBlocked) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surface,
         animationSpec = mifiFastEffectsSpec(),
@@ -314,22 +327,33 @@ fun DeviceListItem(
         animationSpec = mifiFastEffectsSpec(),
         label = "device-item-border"
     )
+    val contentColor by animateColorAsState(
+        targetValue = if (isBlocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
+        animationSpec = mifiFastEffectsSpec(),
+        label = "device-item-content"
+    )
+    val supportingTextColor by animateColorAsState(
+        targetValue = if (isBlocked) MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = mifiFastEffectsSpec(),
+        label = "device-item-supporting-text"
+    )
     val avatarColor by animateColorAsState(
         targetValue = if (isBlocked) {
-            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)
+            MaterialTheme.colorScheme.errorContainer
         } else {
-            AppColors.successContainer().copy(alpha = 0.7f)
+            MaterialTheme.colorScheme.primaryContainer
         },
         animationSpec = mifiFastEffectsSpec(),
         label = "device-item-avatar"
     )
     val avatarTextColor by animateColorAsState(
-        targetValue = if (isBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+        targetValue = if (isBlocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
         animationSpec = mifiFastEffectsSpec(),
         label = "device-item-avatar-text"
     )
     val animatedStatusColor by animateColorAsState(
-        targetValue = statusColor,
+        targetValue = if (isBlocked) MaterialTheme.colorScheme.onErrorContainer else statusColor,
         animationSpec = mifiFastEffectsSpec(),
         label = "device-item-status"
     )
@@ -339,6 +363,7 @@ fun DeviceListItem(
             .pressable(onClick),
         shape = MaterialTheme.shapes.large,
         color = containerColor,
+        contentColor = contentColor,
         border = BorderStroke(1.dp, borderColor)
     ) {
         Row(
@@ -373,19 +398,19 @@ fun DeviceListItem(
                     Text(
                         text = ip,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = supportingTextColor
                     )
                 }
                 Text(
                     text = mac,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = supportingTextColor
                 )
                 if (!extraInfo.isNullOrBlank()) {
                     Text(
                         text = extraInfo,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = supportingTextColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -400,20 +425,24 @@ fun DeviceListItem(
             if (menuItems.isNotEmpty()) {
                 Box {
                     IconButton(
+                        shapes = IconButtonDefaults.shapes(),
                         onClick = { expanded = true },
+                        enabled = !menuBusy,
                         colors = IconButtonDefaults.iconButtonColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
                         )
                     ) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "更多")
+                        MiFiActionContent(loading = menuBusy) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "更多")
+                        }
                     }
                     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                         menuItems.forEach { item ->
                             DropdownMenuItem(
-                                text = { Text(item.label) },
-                                enabled = item.enabled,
+                                text = { MiFiActionContent(loading = item.loading) { Text(item.label) } },
+                                enabled = item.enabled && !item.loading,
                                 onClick = {
-                                    expanded = false
+                                    if (item.dismissOnClick) expanded = false
                                     item.onClick()
                                 }
                             )

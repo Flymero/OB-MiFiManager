@@ -62,7 +62,7 @@ class SmsAuthRegressionTest {
         error("SMS regression tests must never access the network")
     }.build(), DataStoreHelper(context, TestCredentialCipher()))
 
-    @Before fun setUp() { Dispatchers.setMain(dispatcher) }
+    @Before fun setUp() { Dispatchers.setMain(dispatcher); repository.readClock = { dispatcher.scheduler.currentTime } }
 
     @After fun tearDown() {
         store.clear()
@@ -75,6 +75,7 @@ class SmsAuthRegressionTest {
     private fun TestScope.readyViewModel(): InternetAuthViewModel {
         val vm = InternetAuthViewModel(repository)
         store.put("sms-auth", vm)
+        vm.setActive(true)
         runCurrent()
         assertTrue(vm.state.value.ready)
         return vm
@@ -125,7 +126,7 @@ class SmsAuthRegressionTest {
         assertNull(vm.state.value.verifyingMac)
         assertEquals("", vm.state.value.verifyingPhone)
         advanceUntilIdle()
-        assertEquals(2, terminalReads)
+        assertEquals(3, terminalReads) // Immediate read plus one 2-second follow-up while state has not caught up.
     }
 
     @Test fun cancelledSendCannotReopenVerificationOrPublishItsFailure() = runTest(dispatcher) {

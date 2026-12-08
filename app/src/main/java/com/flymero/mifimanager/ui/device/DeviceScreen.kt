@@ -2,6 +2,7 @@ package com.flymero.mifimanager.ui.device
 
 import com.flymero.mifimanager.ui.theme.SheetSystemBarsEffect
 import com.flymero.mifimanager.ui.theme.DialogSystemBarsEffect
+import com.flymero.mifimanager.ui.components.PageActivityEffect
 import com.flymero.mifimanager.ui.components.ExpressiveRefreshBox
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -91,6 +92,14 @@ fun DeviceScreen(
     var networkSettingsSheet by remember { mutableStateOf<NetworkSettingsSheet?>(null) }
     var pendingNetworkAction by remember { mutableStateOf<NetworkSettingsPending?>(null) }
     var deviceInfoExpanded by remember { mutableStateOf(false) }
+    val visibleSurface = when {
+        showSimManagementSheet -> "SIM"
+        showNetworkModeSheet -> "NETWORK"
+        showPasswordDialog -> "PASSWORD"
+        else -> networkSettingsSheet?.name ?: "page"
+    }
+    PageActivityEffect(key = visibleSurface) { viewModel.setActive(it, visibleSurface) }
+
 
     fun requestDeviceConfirmation(action: DeviceConfirmationAction) {
         if (pendingDeviceConfirmation == null && viewModel.state.value.canConfirmDeviceAction) {
@@ -320,6 +329,7 @@ fun DeviceScreen(
                     )
                     TextButton(
                         shapes = ButtonDefaults.shapes(),
+                        enabled = state.wanReady && !actionLoading && !state.isRefreshing,
                         contentPadding = ButtonDefaults.TextButtonContentPadding,
                         onClick = {
                             showNetworkModeSheet = false

@@ -65,7 +65,7 @@ class LoginRegressionTest {
     }.build()
     private val repository = MiFiRepository(api, auth, client, data)
 
-    @Before fun setUp() { Dispatchers.setMain(dispatcher) }
+    @Before fun setUp() { Dispatchers.setMain(dispatcher); repository.readClock = { dispatcher.scheduler.currentTime } }
 
     @After fun tearDown() {
         viewModels.clear()

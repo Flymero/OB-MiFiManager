@@ -418,6 +418,7 @@ private fun PackageDetailBottomSheet(
     val context = LocalContext.current
     val plan = state.planInfo
     var showOrders by rememberSaveable { mutableStateOf(false) }
+    PageActivityEffect(enabled = showOrders, onActive = viewModel::setOrdersVisible)
     var displayCount by rememberSaveable { mutableStateOf(10) }
     val planDetailListState = rememberLazyListState()
     val orderListState = rememberLazyListState()
@@ -477,7 +478,6 @@ private fun PackageDetailBottomSheet(
                     listState = planDetailListState,
                     onClose = closeSheet,
                     onShowOrders = {
-                        viewModel.fetchOrders()
                         showOrders = true
                     }
                 )

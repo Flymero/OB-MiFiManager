@@ -9,6 +9,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -17,11 +18,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
 /** Navigation RESUMED, rather than the lifetime of a retained ViewModel, owns ordinary polling. */
+val LocalPagePollingEnabled = staticCompositionLocalOf { true }
+
 @Composable
-fun PageActivityEffect(enabled: Boolean = true, onActive: (Boolean) -> Unit) {
+fun PageActivityEffect(enabled: Boolean = true, key: Any? = Unit, onActive: (Boolean) -> Unit) {
     val callback = rememberUpdatedState(onActive)
-    LifecycleResumeEffect(enabled) {
-        callback.value(enabled)
+    val active = enabled && LocalPagePollingEnabled.current
+    LifecycleResumeEffect(active, key) {
+        callback.value(active)
         onPauseOrDispose { callback.value(false) }
     }
 }

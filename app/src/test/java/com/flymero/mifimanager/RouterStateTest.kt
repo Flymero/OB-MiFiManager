@@ -98,7 +98,7 @@ class RouterStateTest {
             .body(externalReply().toResponseBody("application/json".toMediaType())).build()
     }.build(), dataStore)
 
-    @Before fun setUp() { Dispatchers.setMain(dispatcher) }
+    @Before fun setUp() { Dispatchers.setMain(dispatcher); repository.readClock = { dispatcher.scheduler.currentTime } }
     @After fun tearDown() { store.clear(); repository.sessionScope.cancel(); Dispatchers.resetMain() }
     private fun <T : ViewModel> retain(vm: T): T { store.put(vm.javaClass.name, vm); return vm }
     private fun runViewModelTest(block: suspend TestScope.() -> Unit) = runTest(dispatcher) {
@@ -106,7 +106,7 @@ class RouterStateTest {
     }
 
     @Test fun dashboardConnectionDoesNotReuseOldSuccessAfterReadFailures() = runViewModelTest {
-        replies["getHomepageInfo"] = { throw ConnectException("pending") }
+        replies["getHomepageInfo"] = { throw IllegalStateException("invalid home response") }
         replies["getStatisticsInfo"] = { StatisticsInfo() }
         val vm = retain(DashboardViewModel(repository, dataStore, GlobalMessageBus()))
         vm.setActive(true)
@@ -115,26 +115,26 @@ class RouterStateTest {
         assertEquals(DashboardConnectionStatus.Unstable, vm.state.value.connectionStatus)
 
         replies["getHomepageInfo"] = { HomepageInfo(connectDisconnect = "cellular") }
-        advanceTimeBy(5000); runCurrent()
+        advanceTimeBy(15_000); runCurrent()
         assertEquals(DashboardConnectionStatus.Connected, vm.state.value.connectionStatus)
 
-        replies["getHomepageInfo"] = { throw ConnectException("offline") }
-        advanceTimeBy(5000); runCurrent()
+        replies["getHomepageInfo"] = { throw IllegalStateException("invalid home response") }
+        advanceTimeBy(15_000); runCurrent()
         assertEquals("", vm.state.value.homepageInfo.connectDisconnect)
         assertEquals(DashboardConnectionStatus.Unstable, vm.state.value.connectionStatus)
 
         replies["getStatusInfo"] = { throw ConnectException("offline") }
-        advanceTimeBy(1000); runCurrent()
+        advanceTimeBy(2_000); runCurrent()
         assertEquals(DashboardConnectionStatus.Unreachable, vm.state.value.connectionStatus)
         replies["getStatusInfo"] = { StatusInfo(sysMode = "17") }
-        advanceTimeBy(1000); runCurrent()
+        repository.retryReadsNow(); advanceTimeBy(5_000); runCurrent()
         assertEquals(DashboardConnectionStatus.Unstable, vm.state.value.connectionStatus)
 
         replies["getHomepageInfo"] = { HomepageInfo(connectDisconnect = "disabled") }
-        advanceTimeBy(3000); runCurrent()
+        vm.refresh(); runCurrent()
         assertEquals(DashboardConnectionStatus.Disconnected, vm.state.value.connectionStatus)
         replies["getHomepageInfo"] = { HomepageInfo(connectDisconnect = "") }
-        advanceTimeBy(5000); runCurrent()
+        advanceTimeBy(15_000); runCurrent()
         assertEquals(DashboardConnectionStatus.Unstable, vm.state.value.connectionStatus)
     }
 
@@ -159,7 +159,7 @@ class RouterStateTest {
     }
 
     @Test fun wifiReadFailureClearsDataAndPreventsWritesUntilRecovery() = runViewModelTest {
-        val vm = retain(WifiViewModel(repository))
+        val vm = retain(WifiViewModel(repository)).also { it.setActive(true) }
         runCurrent()
         assertTrue(vm.state.value.canEditSecurity)
         assertEquals("Test", vm.state.value.securityInfo.decodedSsid())
@@ -176,14 +176,14 @@ class RouterStateTest {
     }
 
     @Test fun clientLimitBlocksAnInvalidWrite() = runViewModelTest {
-        val vm = retain(WifiViewModel(repository)); vm.setActive(true); runCurrent()
+        val vm = retain(WifiViewModel(repository)).also { it.setActive(true) }; vm.setActive(true); runCurrent()
         vm.saveWlanSettings(false, true, "6", "2", "32"); runCurrent()
         assertFalse(calls.contains("setWlan"))
         assertTrue(vm.state.value.saveResult!!.contains("1–10"))
     }
 
     @Test fun wifiToggleUsesItsOwnRequestAndWaitsForReadback() = runViewModelTest {
-        val vm = retain(WifiViewModel(repository)); vm.setActive(true); runCurrent()
+        val vm = retain(WifiViewModel(repository)).also { it.setActive(true) }; vm.setActive(true); runCurrent()
         vm.setWifiEnabled(false); advanceTimeBy(90001); runCurrent()
         assertTrue(calls.contains("setWlan"))
         assertEquals("{\"wlan_enable\":\"0\"}", bodies["setWlan"])
@@ -192,7 +192,7 @@ class RouterStateTest {
     }
 
     @Test fun wpsPollsToTerminalStateAndStops() = runViewModelTest {
-        val vm = retain(WifiViewModel(repository)); vm.setActive(true); runCurrent()
+        val vm = retain(WifiViewModel(repository)).also { it.setActive(true) }; vm.setActive(true); runCurrent()
         replies["getWlanWpsInfo"] = { WpsInfo("1") }
         vm.startWpsPushButton(); runCurrent()
         assertTrue(vm.state.value.wpsInfo.isMatching())
@@ -273,11 +273,11 @@ class RouterStateTest {
     }
 
     @Test fun wpsReadFailureStopsPollingAndMarksStatusUnavailable() = runViewModelTest {
-        val vm = retain(WifiViewModel(repository)); vm.setActive(true); runCurrent()
+        val vm = retain(WifiViewModel(repository)).also { it.setActive(true) }; vm.setActive(true); runCurrent()
         replies["getWlanWpsInfo"] = { WpsInfo("1") }
         vm.startWpsPushButton(); runCurrent()
         vm.clearResult()
-        replies["getWlanWpsInfo"] = { throw ConnectException() }
+        replies["getWlanWpsInfo"] = { throw IllegalStateException("invalid WPS response") }
         advanceTimeBy(4000); runCurrent()
         assertFalse(vm.state.value.wpsReady)
         assertEquals("WPS状态读取失败，请刷新", vm.state.value.error)
@@ -291,7 +291,7 @@ class RouterStateTest {
 
     @Test fun wpsTimesOutInsteadOfPollingForever() = runViewModelTest {
         replies["getWlanWpsInfo"] = { WpsInfo("1") }
-        val vm = retain(WifiViewModel(repository)); vm.setActive(true); runCurrent()
+        val vm = retain(WifiViewModel(repository)).also { it.setActive(true) }; vm.setActive(true); runCurrent()
         advanceTimeBy(180001); runCurrent()
         assertFalse(vm.state.value.wpsReady)
         assertEquals("WPS等待超时，请重试", vm.state.value.error)
@@ -305,7 +305,7 @@ class RouterStateTest {
 
     @Test fun cancelledWpsPollDoesNotPublishALateReadFailure() = runViewModelTest {
         replies["getWlanWpsInfo"] = { WpsInfo("1") }
-        val vm = retain(WifiViewModel(repository)); vm.setActive(true); runCurrent()
+        val vm = retain(WifiViewModel(repository)).also { it.setActive(true) }; vm.setActive(true); runCurrent()
         var delayed: Continuation<Any?>? = null
         pendingReplies["getWlanWpsInfo"] = { delayed = it }
         advanceTimeBy(4_000); runCurrent()
@@ -327,7 +327,7 @@ class RouterStateTest {
 
     @Test fun leavingWpsPageDoesNotPublishPendingPollFailureOrTimeout() = runViewModelTest {
         replies["getWlanWpsInfo"] = { WpsInfo("1") }
-        val vm = retain(WifiViewModel(repository)); vm.setActive(true); runCurrent()
+        val vm = retain(WifiViewModel(repository)).also { it.setActive(true) }; vm.setActive(true); runCurrent()
         var delayed: Continuation<Any?>? = null
         pendingReplies["getWlanWpsInfo"] = { delayed = it }
         advanceTimeBy(4_000); runCurrent()
@@ -342,7 +342,7 @@ class RouterStateTest {
 
     @Test fun endingSessionDiscardsPendingWpsPollMessages() = runViewModelTest {
         replies["getWlanWpsInfo"] = { WpsInfo("1") }
-        val vm = retain(WifiViewModel(repository)); vm.setActive(true); runCurrent()
+        val vm = retain(WifiViewModel(repository)).also { it.setActive(true) }; vm.setActive(true); runCurrent()
         var delayed: Continuation<Any?>? = null
         pendingReplies["getWlanWpsInfo"] = { delayed = it }
         advanceTimeBy(4_000); runCurrent()
@@ -355,7 +355,7 @@ class RouterStateTest {
 
     @Test fun backgroundWpsTimeoutWaitsForForegroundBeforeShowingOneMessage() = runViewModelTest {
         replies["getWlanWpsInfo"] = { WpsInfo("1") }
-        val vm = retain(WifiViewModel(repository)); vm.setActive(true); runCurrent()
+        val vm = retain(WifiViewModel(repository)).also { it.setActive(true) }; vm.setActive(true); runCurrent()
         repository.setForeground(false)
         advanceTimeBy(180_001); runCurrent()
         assertNull(vm.state.value.saveResult)
@@ -368,7 +368,7 @@ class RouterStateTest {
     }
 
     @Test fun uncertainWpsSubmissionNeedsPairingEvidenceBeforeReportingSuccess() = runViewModelTest {
-        val vm = retain(WifiViewModel(repository)); vm.setActive(true); runCurrent()
+        val vm = retain(WifiViewModel(repository)).also { it.setActive(true) }; vm.setActive(true); runCurrent()
         replies["setWlanSecurity"] = { throw java.net.SocketTimeoutException("Write outcome unknown") }
         vm.startWpsPushButton(); runCurrent()
         assertTrue(vm.state.value.isSaving)
@@ -393,12 +393,12 @@ class RouterStateTest {
         replies["getFirmwareInfo"] = { FirmwareInfo(versionNum = "test") }
         replies["setWlanMacFilters"] = { ApiResult("success") }
         replies["setSimConfig"] = { ApiResult("success") }
-        return retain(DeviceViewModel(repository, dataStore, GlobalMessageBus()))
+        return retain(DeviceViewModel(repository, dataStore, GlobalMessageBus())).also { it.setActive(true) }
     }
 
     @Test fun partialReadFailureOnlyDisablesAffectedDeviceSettings() = runViewModelTest {
         val vm = readyDevice(); runCurrent()
-        replies["getDhcpInfo"] = { throw ConnectException() }
+        replies["getDhcpInfo"] = { throw IllegalStateException("invalid DHCP response") }
         vm.refresh(); runCurrent()
         assertFalse(vm.state.value.dhcpReady)
         assertTrue(vm.state.value.simReady)
@@ -407,13 +407,14 @@ class RouterStateTest {
         assertFalse(calls.contains("setLan"))
     }
 
-    @Test fun blacklistSuccessResponseWithoutChangedStateIsPending() = runViewModelTest {
+    @Test fun blacklistUnconfirmedWriteTimesOutAndReleasesLock() = runViewModelTest {
         val vm = readyDevice(); runCurrent()
         vm.setMacBlacklistEnabled(true)
-        advanceTimeBy(90001); runCurrent()
+        advanceTimeBy(15_001); runCurrent()
         assertEquals("0", vm.state.value.macFiltersInfo.enable)
-        assertNull(vm.state.value.actionResult)
-        assertTrue(vm.state.value.operationInProgress)
+        assertTrue(vm.state.value.actionResult!!.contains("结果未知"))
+        assertFalse(vm.state.value.operationInProgress)
+        assertFalse(repository.mutationBusy)
     }
 
     @Test fun blacklistReadbackConfirmsActualChange() = runViewModelTest {
@@ -434,8 +435,8 @@ class RouterStateTest {
         replies["getSimInfo"] = { SimInfo(switchMode = "1", soleSimId = "2", currentSimId = "1") }
         vm.switchSim("2")
         advanceTimeBy(90001); runCurrent()
-        assertNull(vm.state.value.actionResult)
-        assertTrue(vm.state.value.operationInProgress)
+        assertTrue(vm.state.value.actionResult!!.contains("结果未知"))
+        assertFalse(vm.state.value.operationInProgress)
         assertEquals("1", vm.state.value.simInfo.currentSimId)
     }
 
@@ -448,12 +449,12 @@ class RouterStateTest {
         assertEquals(before, calls.count { it == "getWlanMacFiltersInfo" })
         assertFalse(vm.state.value.operationInProgress)
     }
-    @Test fun signalPollingOnlyRunsWhileVisibleAtFifteenSeconds() = runViewModelTest {
+    @Test fun signalEngineeringUsesThreeSecondsWithoutUnusedStatusReads() = runViewModelTest {
         val vm = retain(SignalViewModel(repository)); runCurrent()
         assertFalse(calls.contains("getEngineeringInfo"))
         vm.setActive(true); runCurrent()
         assertEquals(1, calls.count { it == "getEngineeringInfo" })
-        advanceTimeBy(14999); runCurrent()
+        advanceTimeBy(2999); runCurrent()
         assertEquals(1, calls.count { it == "getEngineeringInfo" })
         advanceTimeBy(1); runCurrent()
         assertEquals(2, calls.count { it == "getEngineeringInfo" })
@@ -462,6 +463,7 @@ class RouterStateTest {
         assertEquals(2, calls.count { it == "getEngineeringInfo" })
         vm.setActive(true); runCurrent()
         assertEquals(3, calls.count { it == "getEngineeringInfo" })
+        assertFalse(calls.contains("getStatusInfo"))
     }
 
     @Test fun devicesPollingStopsOnNavigationAway() = runViewModelTest {
@@ -478,14 +480,14 @@ class RouterStateTest {
         val initial = readyDevice(); runCurrent()
         repository.saveSnapshot("settings", initial.state.value.copy(isLoggingOut = true))
         val before = calls.count { it == "getWanInfo" }
-        val restored = retain(DeviceViewModel(repository, dataStore, GlobalMessageBus()))
+        val restored = retain(DeviceViewModel(repository, dataStore, GlobalMessageBus())).also { it.setActive(true) }
         assertFalse(restored.state.value.isLoggingOut)
         runCurrent()
         assertFalse(repository.snapshot<DeviceState>("settings")!!.isLoggingOut)
         assertEquals(before, calls.count { it == "getWanInfo" })
-        retain(WifiViewModel(repository)); runCurrent()
+        retain(WifiViewModel(repository)).also { it.setActive(true) }; runCurrent()
         val wifiReads = calls.count { it == "getWlanInfo" }
-        retain(WifiViewModel(repository)); runCurrent()
+        retain(WifiViewModel(repository)).also { it.setActive(true) }; runCurrent()
         assertEquals(wifiReads, calls.count { it == "getWlanInfo" })
     }
 
@@ -533,7 +535,7 @@ class RouterStateTest {
         vm.setActive(true); runCurrent()
         vm.refresh(); runCurrent()
         val refreshed = calls.count { it == "getStatusInfo" }
-        advanceTimeBy(999); runCurrent()
+        advanceTimeBy(1999); runCurrent()
         assertEquals(refreshed, calls.count { it == "getStatusInfo" })
         advanceTimeBy(1); runCurrent()
         assertEquals(refreshed + 1, calls.count { it == "getStatusInfo" })
@@ -579,7 +581,7 @@ class RouterStateTest {
     @Test fun confirmationSurvivesSettingsViewModelRecreation() = runViewModelTest {
         val first = readyDevice(); runCurrent()
         first.setMacBlacklistEnabled(true); runCurrent()
-        val replacement = retain(DeviceViewModel(repository, dataStore, GlobalMessageBus())); runCurrent()
+        val replacement = retain(DeviceViewModel(repository, dataStore, GlobalMessageBus())).also { it.setActive(true) }; runCurrent()
         assertEquals(OperationPhase.Pending, replacement.state.value.operationPhase)
         replies["getWlanMacFiltersInfo"] = { WlanMacFiltersInfo(enable = "1", mode = "2") }
         advanceTimeBy(4_001); runCurrent()
@@ -593,7 +595,7 @@ class RouterStateTest {
         vm.setMacBlacklistEnabled(true)
         vm.logout()
         assertFalse(vm.state.value.isLoggingOut)
-        advanceTimeBy(90_001); runCurrent()
+        advanceTimeBy(10_001); runCurrent()
         assertEquals(0, calls.count { it == "logout" })
         assertEquals(OperationPhase.Pending, vm.state.value.operationPhase)
         vm.refresh(); runCurrent()
@@ -610,7 +612,7 @@ class RouterStateTest {
     @Test fun firstPageLoadResumesAfterAnExistingConnectionOperation() = runViewModelTest {
         repository.operations.start("switch", 15_000, { true }, { true })
         val settings = readyDevice()
-        val wifi = retain(WifiViewModel(repository))
+        val wifi = retain(WifiViewModel(repository)).also { it.setActive(true) }
         runCurrent()
         assertTrue(settings.state.value.isLoading)
         assertTrue(wifi.state.value.isLoading)
@@ -627,9 +629,7 @@ class RouterStateTest {
         replies["getSimInfo"] = { SimInfo(switchMode = "1", soleSimId = "2", currentSimId = "2") }
         val before = calls.count { it == "getSimInfo" }
         vm.switchSim("2"); runCurrent()
-        assertTrue(vm.state.value.operationInProgress)
-        assertFalse(vm.state.value.isReconnecting)
-        advanceTimeBy(2_000); runCurrent()
+        // The first target read happens immediately after submission.
         assertFalse(vm.state.value.operationInProgress)
         assertEquals(before + 1, calls.count { it == "getSimInfo" })
         assertFalse(calls.contains("getWanPdpContextInfo"))
@@ -642,7 +642,7 @@ class RouterStateTest {
         replies["getSimInfo"] = { SimInfo() }
         vm.switchSim("2"); advanceTimeBy(2_001); runCurrent()
         assertTrue(vm.state.value.operationInProgress)
-        assertFalse(vm.state.value.isReconnecting)
+        assertTrue(vm.state.value.isReconnecting)
         replies["getSimInfo"] = { SimInfo(switchMode = "1", soleSimId = "2", currentSimId = "2", currentSimBanned = "1") }
         advanceTimeBy(2_001); runCurrent()
         assertTrue(vm.state.value.operationInProgress)
@@ -656,7 +656,7 @@ class RouterStateTest {
         assertFalse(calls.contains("getWanPdpContextInfo"))
     }
 
-    @Test fun settingsSwitchWaitsForLostBackendWithoutBlockingPageAndRecovers() = runViewModelTest {
+    @Test fun settingsSwitchTimeoutReleasesLockAndManualReadRecoversWithoutRewriting() = runViewModelTest {
         val vm = readyDevice(); runCurrent()
         replies["getSimInfo"] = { throw ConnectException("temporarily offline") }
         vm.switchSim("2"); advanceTimeBy(2_001); runCurrent()
@@ -664,16 +664,17 @@ class RouterStateTest {
         assertFalse(vm.state.value.operationBlocksPage)
         assertFalse(repository.operations.state.value.blocksPage)
         assertEquals("", vm.state.value.simInfo.currentSimId)
-        advanceTimeBy(180_000); runCurrent()
-        assertTrue(vm.state.value.isReconnecting)
+        advanceTimeBy(90_000); runCurrent()
+        assertFalse(vm.state.value.isReconnecting)
+        assertFalse(repository.mutationBusy)
         assertFalse(vm.state.value.operationBlocksPage)
-        val replacement = retain(DeviceViewModel(repository, dataStore, GlobalMessageBus()))
+        val replacement = retain(DeviceViewModel(repository, dataStore, GlobalMessageBus())).also { it.setActive(true) }
         assertFalse(replacement.state.value.operationBlocksPage)
         runCurrent()
-        assertTrue(replacement.state.value.isReconnecting)
+        assertFalse(replacement.state.value.isReconnecting)
         replies["getHomepageInfo"] = { HomepageInfo(connectDisconnect = "disabled") }
         replies["getSimInfo"] = { SimInfo(switchMode = "1", soleSimId = "2", currentSimId = "2") }
-        advanceTimeBy(5_001); runCurrent()
+        replacement.refresh(); runCurrent()
         assertFalse(replacement.state.value.isReconnecting)
         assertFalse(replacement.state.value.operationInProgress)
         assertFalse(replacement.state.value.operationBlocksPage)
@@ -682,7 +683,7 @@ class RouterStateTest {
         assertEquals(1, calls.count { it == "setSimConfig" })
     }
 
-    @Test fun restartRequiresEvidenceOfRebootAndAllPageReadsBeforeEndingLoading() = runViewModelTest {
+    @Test fun restartConfirmsUptimeWithoutWaitingForUnrelatedDhcp() = runViewModelTest {
         val vm = readyDevice(); runCurrent()
         replies["getStatusInfo"] = { StatusInfo(runSeconds = "1000") }
         replies["restartDevice"] = { Unit }
@@ -696,10 +697,10 @@ class RouterStateTest {
         store.put("restart-restored", restored)
         assertTrue(restored.state.value.operationBlocksPage)
         replies["getStatusInfo"] = { StatusInfo(runSeconds = "5") }
-        replies["getDhcpInfo"] = { throw ConnectException() }
-        advanceTimeBy(2_001); runCurrent()
-        assertTrue(vm.state.value.isReconnecting)
-        assertTrue(vm.state.value.operationBlocksPage)
+        replies["getDhcpInfo"] = { throw IllegalStateException("invalid DHCP response") }
+        advanceTimeBy(3_001); runCurrent()
+        assertFalse(vm.state.value.isReconnecting)
+        assertFalse(vm.state.value.operationBlocksPage)
         replies["getDhcpInfo"] = { DhcpInfo(ip = "192.168.1.1") }
         replies["getHomepageInfo"] = { HomepageInfo(connectDisconnect = "disabled") }
         advanceTimeBy(2_001); runCurrent()
@@ -714,7 +715,7 @@ class RouterStateTest {
 
     @Test fun heartbeatFailureClearsInactivePagesAndTheirSnapshots() = runViewModelTest {
         val settings = readyDevice()
-        val wifi = retain(WifiViewModel(repository)); runCurrent()
+        val wifi = retain(WifiViewModel(repository)).also { it.setActive(true) }; runCurrent()
         assertTrue(settings.state.value.simReady)
         assertTrue(wifi.state.value.securityReady)
         replies["getStatusInfo"] = { throw ConnectException() }
@@ -722,27 +723,28 @@ class RouterStateTest {
         assertFalse(settings.state.value.simReady)
         assertEquals("", settings.state.value.homepageInfo.connectDisconnect)
         assertEquals("", wifi.state.value.securityInfo.decodedSsid())
-        val replacement = retain(WifiViewModel(repository)); runCurrent()
+        val replacement = retain(WifiViewModel(repository)).also { it.setActive(true) }; runCurrent()
         assertEquals("", replacement.state.value.securityInfo.decodedSsid())
         assertFalse(replacement.state.value.canEditSecurity)
     }
 
-    @Test fun pullAnimationEndsBeforeResponsesAndRepeatedPullsJoinLocalRequests() = runViewModelTest {
+    @Test fun pullIndicatorWaitsForLocalReadsAndRepeatedPullsJoinRequests() = runViewModelTest {
         replies["getHomepageInfo"] = { HomepageInfo(connectDisconnect = "cellular") }
         replies["getStatisticsInfo"] = { StatisticsInfo() }
         val vm = retain(DashboardViewModel(repository, dataStore, GlobalMessageBus()))
         vm.setActive(true); runCurrent()
         pendingReplies["getStatusInfo"] = { reply ->
-            backgroundScope.launch { delay(10_000); reply.resumeWith(Result.success(StatusInfo(batteryPercent = "73"))) }
+            backgroundScope.launch { delay(5_000); reply.resumeWith(Result.success(StatusInfo(batteryPercent = "73"))) }
         }
         val before = calls.count { it == "getStatusInfo" }
         vm.refresh(); runCurrent()
-        assertFalse(vm.state.value.isRefreshing)
+        assertTrue(vm.state.value.isRefreshing)
         vm.refresh(); vm.refresh(); runCurrent()
         assertEquals(before + 1, calls.count { it == "getStatusInfo" })
+        assertTrue(vm.state.value.isRefreshing)
+        assertFalse(calls.contains("getWanPdpContextInfo"))
+        advanceTimeBy(5_000); runCurrent()
         assertFalse(vm.state.value.isRefreshing)
-        assertTrue(calls.contains("getWanPdpContextInfo"))
-        advanceTimeBy(10_000); runCurrent()
         assertEquals("73", vm.state.value.statusInfo.batteryPercent)
     }
 
@@ -848,6 +850,118 @@ class RouterStateTest {
         assertNull(vm.state.value.planInfo)
         assertEquals(DashboardConnectionStatus.Connected, vm.state.value.connectionStatus)
         assertEquals("cellular", vm.state.value.homepageInfo.connectDisconnect)
+    }
+
+    @Test fun pageCadencesReadOnlyVisibleBlocksAndRespectEntryTtl() = runViewModelTest {
+        replies["getHomepageInfo"] = { HomepageInfo() }
+        replies["getStatisticsInfo"] = { StatisticsInfo() }
+        val home = retain(DashboardViewModel(repository, dataStore, GlobalMessageBus()))
+        runCurrent(); assertTrue(calls.isEmpty())
+        home.setActive(true); runCurrent()
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals(31, calls.count { it == "getStatusInfo" })
+        assertEquals(5, calls.count { it == "getHomepageInfo" })
+        assertEquals(7, calls.count { it == "getStatisticsInfo" })
+        assertEquals(3, calls.count { it == "getEngineeringInfo" })
+        home.removeDashboardCard(com.flymero.mifimanager.ui.dashboard.DashboardCardType.NetworkConnection)
+        home.removeDashboardCard(com.flymero.mifimanager.ui.dashboard.DashboardCardType.TrafficStats)
+        runCurrent(); advanceTimeBy(60_000); runCurrent()
+        assertEquals(7, calls.count { it == "getStatisticsInfo" })
+        assertEquals(3, calls.count { it == "getEngineeringInfo" })
+        home.setActive(false); runCurrent()
+        val wifi = retain(WifiViewModel(repository))
+        wifi.setActive(true); runCurrent()
+        assertEquals(1, calls.count { it == "getWlanInfo" })
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals(1, calls.count { it == "getWlanInfo" })
+        wifi.setActive(false); wifi.setActive(true); runCurrent()
+        assertEquals(2, calls.count { it == "getWlanInfo" })
+        wifi.setActive(false); wifi.setActive(true); runCurrent()
+        assertEquals(2, calls.count { it == "getWlanInfo" })
+        wifi.setActive(false); runCurrent()
+        val devices = retain(DevicesViewModel(repository, GlobalMessageBus()))
+        devices.setActive(true); runCurrent()
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals(5, calls.count { it == "getDeviceManagementInfo" })
+        assertEquals(2, calls.count { it == "getWlanMacFiltersInfo" })
+    }
+
+    @Test fun wifiWriteConfirmationReadsOnlyItsTarget() = runViewModelTest {
+        val vm = retain(WifiViewModel(repository))
+        vm.setActive(true); runCurrent(); vm.setActive(false); runCurrent()
+        val beforeSecurity = calls.count { it == "getWlanSecurityInfo" }
+        val beforeWps = calls.count { it == "getWlanWpsInfo" }
+        replies["getWlanInfo"] = { WlanInfo(wlanEnable = "0") }
+        vm.setWifiEnabled(false); runCurrent()
+        advanceTimeBy(2_001); runCurrent()
+        assertEquals(OperationPhase.Confirmed, repository.operations.state.value.phase)
+        assertEquals(beforeSecurity, calls.count { it == "getWlanSecurityInfo" })
+        assertEquals(beforeWps, calls.count { it == "getWlanWpsInfo" })
+        assertEquals(1, calls.count { it == "setWlan" })
+    }
+
+    @Test fun settingsSheetOnlyReadsItsOwnDataAndFirmwareIsSessionCached() = runViewModelTest {
+        val vm = readyDevice(); runCurrent()
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals(5, calls.count { it == "getSimInfo" })
+        assertEquals(1, calls.count { it == "getDhcpInfo" })
+        assertEquals(1, calls.count { it == "getFirmwareInfo" })
+        vm.setActive(true, "BLACKLIST"); runCurrent()
+        val simReads = calls.count { it == "getSimInfo" }
+        advanceTimeBy(30_000); runCurrent()
+        assertEquals(simReads, calls.count { it == "getSimInfo" })
+        assertEquals(4, calls.count { it == "getWlanMacFiltersInfo" })
+        vm.setActive(true, "DNS"); runCurrent()
+        advanceTimeBy(60_000); runCurrent()
+        assertEquals(2, calls.count { it == "getDhcpInfo" })
+        assertEquals(4, calls.count { it == "getWlanMacFiltersInfo" })
+        vm.setActive(true); runCurrent()
+        assertEquals(1, calls.count { it == "getFirmwareInfo" })
+    }
+
+    @Test fun packagesDoNotRefreshOnVisibilityOrAgeAndOrdersOnlyRefreshWhileOpen() = runViewModelTest {
+        val externalCalls = java.util.concurrent.atomic.AtomicInteger()
+        externalReply = { externalCalls.incrementAndGet(); """{"code":1,"data":{"packageName":"Test plan"}}""" }
+        dataStore.saveCredentials("test", "test", "synthetic")
+        replies["getHomepageInfo"] = { HomepageInfo() }
+        replies["getStatisticsInfo"] = { StatisticsInfo() }
+        val vm = retain(DashboardViewModel(repository, dataStore, GlobalMessageBus()))
+        repository.ensurePlanInfo(); runCurrent()
+        assertEquals(1, externalCalls.get())
+        vm.setActive(true); runCurrent(); vm.setActive(false)
+        advanceTimeBy(600_000); runCurrent(); vm.setActive(true); runCurrent()
+        assertEquals(1, externalCalls.get())
+        vm.setActive(false)
+        externalReply = { externalCalls.incrementAndGet(); """{"code":1,"data":[]}""" }
+        fun awaitOrders() {
+            repeat(500) {
+                runCurrent()
+                if (!vm.state.value.isOrderLoading) return
+                Thread.sleep(10) // Freeze virtual TTL while the synthetic HTTP callback completes.
+            }
+            error("Synthetic order read did not complete")
+        }
+        vm.setOrdersVisible(true); awaitOrders()
+        assertEquals(2, externalCalls.get())
+        vm.setOrdersVisible(false); runCurrent()
+        advanceTimeBy(30_000); vm.setOrdersVisible(true); awaitOrders()
+        assertEquals(2, externalCalls.get())
+        advanceTimeBy(30_000); awaitOrders()
+        assertEquals(3, externalCalls.get())
+        vm.setOrdersVisible(false); advanceTimeBy(120_000); runCurrent()
+        assertEquals(3, externalCalls.get())
+        vm.setOrdersVisible(true); awaitOrders()
+        assertEquals(4, externalCalls.get())
+        externalReply = { externalCalls.incrementAndGet(); throw java.io.IOException("synthetic orders failure") }
+        advanceTimeBy(60_000); awaitOrders()
+        assertNotNull(vm.state.value.orderError)
+        advanceTimeBy(10_000); runCurrent()
+        assertEquals(5, externalCalls.get()) // No retry loop from an already-expired successful cache.
+        vm.setOrdersVisible(false)
+        externalReply = { externalCalls.incrementAndGet(); """{"code":1,"data":{"packageName":"New plan"}}""" }
+        vm.refresh(); runCurrent(); repository.ensurePlanInfo(); runCurrent()
+        assertEquals(6, externalCalls.get())
+        assertEquals("New plan", vm.state.value.planInfo?.packageName)
     }
 
     @Test fun carrierEnrichmentWaitsForFreshIdentityButDoesNotDelaySimCompletion() = runViewModelTest {

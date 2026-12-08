@@ -30,6 +30,16 @@ class OperationTracker(private val scope: CoroutineScope, private val foreground
     private var verifyPending: (suspend () -> Boolean)? = null
     val busy get() = mutable.value.phase == OperationPhase.Pending
 
+    init {
+        scope.launch {
+            var wasForeground = foreground.value
+            foreground.collect { visible ->
+                if (visible && !wasForeground) recheck()
+                wasForeground = visible
+            }
+        }
+    }
+
     fun markReconnecting() {
         if (busy && mutable.value.owner == "settings") mutable.value = mutable.value.copy(reconnecting = true)
     }
@@ -37,14 +47,15 @@ class OperationTracker(private val scope: CoroutineScope, private val foreground
     fun start(label: String, timeout: Long?, submit: suspend () -> Boolean, verify: suspend () -> Boolean,
               owner: String? = null, reconnecting: Boolean = false,
               verifyImmediately: Boolean = false, verificationIntervalMillis: Long? = null,
-              blocksPage: Boolean = false,
+              slowVerificationAfterMillis: Long = 30_000, blocksPage: Boolean = false,
               onResult: (Boolean, String) -> Unit = { _, _ -> }) {
         if (busy) return
         val token = ++generation
         task?.cancel()
         verifyPending = verify
         mutable.value = OperationStatus(OperationPhase.Pending, "正在$label…", owner, reconnecting, blocksPage)
-        val deadline = timeout?.let { clock() + it }
+        val startedAt = clock()
+        val deadline = timeout?.let { startedAt + it }
         task = scope.launch {
             var submitted = false
             try {
@@ -56,7 +67,7 @@ class OperationTracker(private val scope: CoroutineScope, private val foreground
                     var checks = 0
                     while (true) {
                         if (checks != 0 || !verifyImmediately) {
-                            delay(verificationIntervalMillis ?: if (checks < 15) 2_000 else 5_000)
+                            delay(if (clock() - startedAt >= slowVerificationAfterMillis) 5_000 else verificationIntervalMillis ?: 2_000)
                         }
                         checks++
                         foreground.first { it }
@@ -67,7 +78,7 @@ class OperationTracker(private val scope: CoroutineScope, private val foreground
                     }
                     @Suppress("UNREACHABLE_CODE") false
                 }
-                // Settings recovery has no overall deadline; each HTTP request still times out.
+                // The deadline includes submission, reads and time spent in the background.
                 val confirmed = if (timeout == null) run() else withTimeoutOrNull(timeout) { run() } == true
                 val message = when {
                     confirmed -> "${label}成功"

@@ -136,6 +136,7 @@ internal fun DnsSettingsSheet(
 ) {
     var draft by remember { mutableStateOf(DnsDraft.from(dhcp)) }
     var previous by remember { mutableStateOf(dhcp) }
+    var readRevision by remember { mutableStateOf(0) }
     var submitted by remember { mutableStateOf<DnsDraft?>(null) }
     var firstTouched by remember { mutableStateOf(false) }
     var secondTouched by remember { mutableStateOf(false) }
@@ -143,7 +144,9 @@ internal fun DnsSettingsSheet(
     LaunchedEffect(dhcp.dnsEnable, dhcp.dns1, dhcp.dns2, isReady, loading) {
         if (isReady) {
             if (draft.matches(previous) || (!loading && submitted?.matches(dhcp) == true)) {
-                draft = DnsDraft.from(dhcp)
+                val updated = DnsDraft.from(dhcp)
+                if (updated != draft) readRevision++
+                draft = updated
             }
             previous = dhcp
         }
@@ -156,52 +159,54 @@ internal fun DnsSettingsSheet(
     val secondError = if (draft.second.isBlank()) null else RouterValidation.dnsError(true, draft.second, "")
     NetworkSettingsBottomSheet("DNS", onDismissRequest) {
         if (!isReady) ConfigurationUnavailable()
-        Column(Modifier.selectableGroup()) {
-            DnsModeRow("自动", "使用运营商默认 DNS", !draft.custom, enabled && isReady) {
-                focusManager.clearFocus()
-                draft = draft.copy(custom = false)
-            }
-            DnsModeRow("自定义", "手动指定 DNS 地址", draft.custom, enabled && isReady) {
-                draft = draft.copy(custom = true)
-            }
-        }
-        // Keep the reveal gap inside the animated region, avoiding a final spacing snap.
-        Column(Modifier.fillMaxWidth()) {
-            AnimatedVisibility(
-                visible = draft.custom,
-                enter = expandVertically(fieldsSpatialSpec, expandFrom = Alignment.Top) + fadeIn(fieldsEffectsSpec),
-                exit = shrinkVertically(fieldsSpatialSpec, shrinkTowards = Alignment.Top) + fadeOut(fieldsEffectsSpec),
-                label = "dns-custom-fields"
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
-                        .then(if (draft.custom) Modifier else Modifier.clearAndSetSemantics { }),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    OutlinedTextField(
-                        value = draft.first,
-                        onValueChange = { draft = draft.copy(first = it); firstTouched = true },
-                        label = { Text("首选 DNS") },
-                        supportingText = { Text(if (firstTouched && firstError != null) firstError else "请输入 IPv4 地址") },
-                        isError = firstTouched && firstError != null,
-                        enabled = enabled && isReady && draft.custom,
-                        modifier = Modifier.fillMaxWidth(), singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = draft.second,
-                        onValueChange = { draft = draft.copy(second = it); secondTouched = true },
-                        label = { Text("备用 DNS（可选）") },
-                        supportingText = { Text(if (secondTouched && secondError != null) secondError else "可以留空") },
-                        isError = secondTouched && secondError != null,
-                        enabled = enabled && isReady && draft.custom,
-                        modifier = Modifier.fillMaxWidth(), singleLine = true
-                    )
+        androidx.compose.runtime.key(readRevision) {
+            Column(Modifier.selectableGroup()) {
+                DnsModeRow("自动", "使用运营商默认 DNS", !draft.custom, enabled && isReady) {
+                    focusManager.clearFocus()
+                    draft = draft.copy(custom = false)
+                }
+                DnsModeRow("自定义", "手动指定 DNS 地址", draft.custom, enabled && isReady) {
+                    draft = draft.copy(custom = true)
                 }
             }
-            Text(
-                "选择模式不会立即生效，点击保存后应用。",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            // Keep the reveal gap inside the animated region, avoiding a final spacing snap.
+            Column(Modifier.fillMaxWidth()) {
+                AnimatedVisibility(
+                    visible = draft.custom,
+                    enter = expandVertically(fieldsSpatialSpec, expandFrom = Alignment.Top) + fadeIn(fieldsEffectsSpec),
+                    exit = shrinkVertically(fieldsSpatialSpec, shrinkTowards = Alignment.Top) + fadeOut(fieldsEffectsSpec),
+                    label = "dns-custom-fields"
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                            .then(if (draft.custom) Modifier else Modifier.clearAndSetSemantics { }),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = draft.first,
+                            onValueChange = { draft = draft.copy(first = it); firstTouched = true },
+                            label = { Text("首选 DNS") },
+                            supportingText = { Text(if (firstTouched && firstError != null) firstError else "请输入 IPv4 地址") },
+                            isError = firstTouched && firstError != null,
+                            enabled = enabled && isReady && draft.custom,
+                            modifier = Modifier.fillMaxWidth(), singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = draft.second,
+                            onValueChange = { draft = draft.copy(second = it); secondTouched = true },
+                            label = { Text("备用 DNS（可选）") },
+                            supportingText = { Text(if (secondTouched && secondError != null) secondError else "可以留空") },
+                            isError = secondTouched && secondError != null,
+                            enabled = enabled && isReady && draft.custom,
+                            modifier = Modifier.fillMaxWidth(), singleLine = true
+                        )
+                    }
+                }
+                Text(
+                    "选择模式不会立即生效，点击保存后应用。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
         Button(
             shapes = ButtonDefaults.shapes(),

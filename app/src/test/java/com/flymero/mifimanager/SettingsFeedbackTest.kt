@@ -74,7 +74,7 @@ class SettingsFeedbackTest {
     } as MiFiApi
     private val repository = MiFiRepository(api, DigestAuthInterceptor(), OkHttpClient(), data)
 
-    @Before fun setUp() { Dispatchers.setMain(dispatcher) }
+    @Before fun setUp() { Dispatchers.setMain(dispatcher); repository.readClock = { dispatcher.scheduler.currentTime } }
     @After fun tearDown() { store.clear(); repository.sessionScope.cancel(); Dispatchers.resetMain() }
 
     private fun TestScope.readyViewModel(): DeviceViewModel {

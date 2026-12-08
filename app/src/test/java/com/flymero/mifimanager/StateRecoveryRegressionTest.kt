@@ -89,14 +89,14 @@ class StateRecoveryRegressionTest {
     } as MiFiApi
     private val repository = MiFiRepository(api, DigestAuthInterceptor(), OkHttpClient(), data)
 
-    @Before fun setUp() { Dispatchers.setMain(dispatcher) }
+    @Before fun setUp() { Dispatchers.setMain(dispatcher); repository.readClock = { dispatcher.scheduler.currentTime } }
     @After fun tearDown() { store.clear(); repository.sessionScope.cancel(); Dispatchers.resetMain() }
     private fun <T : ViewModel> retain(vm: T): T { store.put(vm.javaClass.name, vm); return vm }
 
     @Test fun settingsBatchCannotRestoreResultsCompletedBeforeInvalidation() = runTest(dispatcher) {
         var delayed: Continuation<Any?>? = null
         pending["getDhcpInfo"] = { delayed = it }
-        val vm = retain(DeviceViewModel(repository, data, GlobalMessageBus()))
+        val vm = retain(DeviceViewModel(repository, data, GlobalMessageBus())); vm.refresh()
         runCurrent()
         repository.invalidateLocalData(); runCurrent()
         delayed!!.resumeWith(Result.success(DhcpInfo())); runCurrent()
@@ -109,7 +109,7 @@ class StateRecoveryRegressionTest {
     @Test fun wifiBatchCannotRestoreResultsCompletedBeforeInvalidation() = runTest(dispatcher) {
         var delayed: Continuation<Any?>? = null
         pending["getWlanSecurityInfo"] = { delayed = it }
-        val vm = retain(WifiViewModel(repository)); runCurrent()
+        val vm = retain(WifiViewModel(repository)); vm.refresh(); runCurrent()
         repository.invalidateLocalData(); runCurrent()
         delayed!!.resumeWith(Result.success(WlanSecurityInfo(mode = "Mixed"))); runCurrent()
         assertFalse(vm.state.value.wlanReady)
@@ -124,7 +124,7 @@ class StateRecoveryRegressionTest {
         pending["getWlanMacFiltersInfo"] = { delayed = it }
         val vm = retain(DevicesViewModel(repository, GlobalMessageBus()))
         vm.setActive(true); runCurrent()
-        repository.invalidateLocalData(); runCurrent()
+        vm.setActive(false); repository.invalidateLocalData(); runCurrent()
         delayed!!.resumeWith(Result.success(WlanMacFiltersInfo())); runCurrent()
         assertTrue(vm.state.value.deviceInfo.clientList.isEmpty())
         assertFalse(vm.state.value.devicesReady)
@@ -136,7 +136,7 @@ class StateRecoveryRegressionTest {
         pending["getWanPdpContextInfo"] = { delayed = it }
         val vm = retain(SignalViewModel(repository))
         vm.setActive(true); runCurrent()
-        repository.invalidateLocalData(); runCurrent()
+        vm.setActive(false); repository.invalidateLocalData(); runCurrent()
         delayed!!.resumeWith(Result.success(WanPdpContextInfo())); runCurrent()
         assertNull(vm.state.value.engineeringInfo.lte)
         assertFalse(vm.state.value.connectionFresh)
@@ -186,7 +186,7 @@ class StateRecoveryRegressionTest {
     @Test fun wifiOffConfirmationDefersTheRouterWriteAndCannotSubmitItTwice() = runTest(dispatcher) {
         var write: Continuation<Any?>? = null
         pending["setWlan"] = { write = it }
-        val vm = retain(WifiViewModel(repository)); runCurrent()
+        val vm = retain(WifiViewModel(repository)).also { it.setActive(true) }; runCurrent()
         val intent = WifiToggleIntent(WifiToggleControl.WifiPower, checked = false)
         val initial = vm.state.value
         assertEquals(WifiToggleDecision.Confirm(intent), decideWifiToggle(intent, current = true, enabled = initial.canEditWlan))
@@ -216,7 +216,7 @@ class StateRecoveryRegressionTest {
         )
         replies["getWlanSecurityInfo"] = { server }
         replies["setWlanSecurity"] = { ApiResult("success") }
-        val vm = retain(WifiViewModel(repository)); runCurrent()
+        val vm = retain(WifiViewModel(repository)).also { it.setActive(true) }; runCurrent()
         val initial = vm.state.value
         val intent = WifiToggleIntent(WifiToggleControl.HiddenSsid, checked = true)
         val accepted = resolveWifiToggleConfirmation(intent, confirmed = true, current = false, enabled = initial.canEditSecurity)!!
@@ -239,11 +239,11 @@ class StateRecoveryRegressionTest {
     @Test fun wifiSubmissionAndConfirmationSurvivePageDisposalWithoutRepeatingWrite() = runTest(dispatcher) {
         var write: Continuation<Any?>? = null
         pending["setWlan"] = { write = it }
-        val first = retain(WifiViewModel(repository)); runCurrent()
+        val first = retain(WifiViewModel(repository)).also { it.setActive(true) }; runCurrent()
         first.setWifiEnabled(false); runCurrent()
         assertNotNull(write)
         store.clear()
-        val replacement = retain(WifiViewModel(repository)); runCurrent()
+        val replacement = retain(WifiViewModel(repository)).also { it.setActive(true) }; runCurrent()
         assertTrue(replacement.state.value.isSaving)
         assertFalse(replacement.state.value.canEditWlan)
         replies["getWlanInfo"] = { WlanInfo(wlanEnable = "0") }
@@ -259,11 +259,11 @@ class StateRecoveryRegressionTest {
     }
 
     @Test fun wifiUnconfirmedResultRemainsVisibleAfterPageDisposal() = runTest(dispatcher) {
-        val first = retain(WifiViewModel(repository)); runCurrent()
+        val first = retain(WifiViewModel(repository)).also { it.setActive(true) }; runCurrent()
         first.setWifiEnabled(false); runCurrent()
         store.clear()
         advanceTimeBy(90_001); runCurrent()
-        val replacement = retain(WifiViewModel(repository)); runCurrent()
+        val replacement = retain(WifiViewModel(repository)).also { it.setActive(true) }; runCurrent()
         assertEquals(OperationPhase.Failed, repository.operations.state.value.phase)
         assertEquals("结果未知，请刷新查看", replacement.state.value.saveResult)
         assertFalse(replacement.state.value.isSaving)
@@ -271,12 +271,12 @@ class StateRecoveryRegressionTest {
         assertEquals(1, calls.count { it == "setWlan" })
         replacement.clearResult()
         store.clear()
-        val revisited = retain(WifiViewModel(repository)); runCurrent()
+        val revisited = retain(WifiViewModel(repository)).also { it.setActive(true) }; runCurrent()
         assertNull(revisited.state.value.saveResult)
     }
 
     @Test fun wifiResultIsPublishedOnceWhenTheUiImmediatelyConsumesIt() = runTest(dispatcher) {
-        val vm = retain(WifiViewModel(repository)); runCurrent()
+        val vm = retain(WifiViewModel(repository)).also { it.setActive(true) }; runCurrent()
         val shown = mutableListOf<String>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             vm.state.collect { state -> state.saveResult?.let { shown += it; vm.clearResult() } }
@@ -287,27 +287,27 @@ class StateRecoveryRegressionTest {
         assertEquals(listOf("WiFi已关闭"), shown)
         assertNull(vm.state.value.saveResult)
         store.clear()
-        val replacement = retain(WifiViewModel(repository)); runCurrent()
+        val replacement = retain(WifiViewModel(repository)).also { it.setActive(true) }; runCurrent()
         assertNull(replacement.state.value.saveResult)
         assertEquals(1, calls.count { it == "setWlan" })
     }
 
     @Test fun wifiResultCompletedOffPageIsShownOnReturnOnlyUntilConsumed() = runTest(dispatcher) {
-        val first = retain(WifiViewModel(repository)); runCurrent()
+        val first = retain(WifiViewModel(repository)).also { it.setActive(true) }; runCurrent()
         first.setWifiEnabled(false); runCurrent()
         store.clear()
         replies["getWlanInfo"] = { WlanInfo(wlanEnable = "0") }
         advanceTimeBy(4_001); runCurrent()
-        val replacement = retain(WifiViewModel(repository)); runCurrent()
+        val replacement = retain(WifiViewModel(repository)).also { it.setActive(true) }; runCurrent()
         assertEquals("WiFi已关闭", replacement.state.value.saveResult)
         replacement.clearResult()
         store.clear()
-        val revisited = retain(WifiViewModel(repository)); runCurrent()
+        val revisited = retain(WifiViewModel(repository)).also { it.setActive(true) }; runCurrent()
         assertNull(revisited.state.value.saveResult)
     }
 
     @Test fun wifiTimeoutDoesNotRepopulateAnInvalidatedSnapshotFromDisposedPage() = runTest(dispatcher) {
-        val first = retain(WifiViewModel(repository)); runCurrent()
+        val first = retain(WifiViewModel(repository)).also { it.setActive(true) }; runCurrent()
         first.setWifiEnabled(false); runCurrent()
         store.clear()
         advanceTimeBy(89_001); runCurrent()
@@ -321,12 +321,12 @@ class StateRecoveryRegressionTest {
     @Test fun endingSessionDiscardsOldWifiOperationAndItsLateReply() = runTest(dispatcher) {
         var write: Continuation<Any?>? = null
         pending["setWlan"] = { write = it }
-        val first = retain(WifiViewModel(repository)); runCurrent()
+        val first = retain(WifiViewModel(repository)).also { it.setActive(true) }; runCurrent()
         first.setWifiEnabled(false); runCurrent()
         store.clear()
         repository.endSession(); runCurrent()
         replies["getWlanInfo"] = { WlanInfo(wlanEnable = "1") }
-        val replacement = retain(WifiViewModel(repository)); runCurrent()
+        val replacement = retain(WifiViewModel(repository)).also { it.setActive(true) }; runCurrent()
         write!!.resumeWith(Result.success(ApiResult("success"))); runCurrent()
         advanceTimeBy(2_001); runCurrent()
         assertEquals(OperationPhase.Idle, repository.operations.state.value.phase)
@@ -348,7 +348,7 @@ class StateRecoveryRegressionTest {
         assertTrue(replacement.state.value.isActing)
         replies["getDeviceManagementInfo"] = { DeviceManagementInfo(clientList = listOf(ClientDevice(mac = OTHER_MAC, status = "2"))) }
         write!!.resumeWith(Result.success(ApiResult("success"))); runCurrent()
-        advanceTimeBy(701); runCurrent()
+        advanceTimeBy(1_001); runCurrent()
         assertEquals(OperationPhase.Confirmed, repository.operations.state.value.phase)
         assertFalse(replacement.state.value.isActing)
         assertEquals("2", replacement.state.value.deviceInfo.clientList.single().status)

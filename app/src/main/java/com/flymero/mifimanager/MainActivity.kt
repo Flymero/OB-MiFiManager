@@ -69,7 +69,10 @@ class MainActivity : ComponentActivity() {
                 isDark = darkMode,
                 openThemePicker = { showThemePicker = true }
             )
-            CompositionLocalProvider(LocalThemeControl provides themeControl) {
+            CompositionLocalProvider(
+                LocalThemeControl provides themeControl,
+                com.flymero.mifimanager.ui.components.LocalPagePollingEnabled provides !showThemePicker
+            ) {
                 MiFiManagerTheme(settings = themeSettings, darkTheme = darkMode) {
                     CompositionLocalProvider(LocalSystemBarBackgrounds provides SystemBarBackgrounds(
                         MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.surface

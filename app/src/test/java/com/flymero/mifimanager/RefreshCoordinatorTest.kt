@@ -135,7 +135,7 @@ class RefreshCoordinatorTest {
         assertEquals(0, reads)
         foreground.value = true
         advanceTimeBy(60_000); runCurrent()
-        assertEquals(0, reads)
+        assertEquals(1, reads) // One foreground recovery read; the write is never replayed.
         assertEquals(OperationPhase.Failed, tracker.state.value.phase)
     }
 

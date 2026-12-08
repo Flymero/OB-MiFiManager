@@ -1,6 +1,7 @@
 package com.flymero.mifimanager.ui.auth
 
 import com.flymero.mifimanager.ui.theme.DialogSystemBarsEffect
+import com.flymero.mifimanager.ui.components.PageActivityEffect
 import com.flymero.mifimanager.ui.components.ExpressiveRefreshBox
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -65,6 +66,7 @@ fun InternetAuthScreen(
     viewModel: InternetAuthViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsState()
+    PageActivityEffect(onActive = viewModel::setActive)
     val appToast = LocalAppToast.current
 
     LaunchedEffect(state.actionResult) {

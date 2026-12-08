@@ -75,10 +75,10 @@ fun DevicesScreen(
     viewModel: DevicesViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsState()
-    PageActivityEffect(onActive = viewModel::setActive)
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var selectedDevice by remember { mutableStateOf<ClientDevice?>(null) }
+    PageActivityEffect(key = selectedDevice?.mac) { viewModel.setActive(it, selectedDevice != null) }
     val pagerState = rememberPagerState(pageCount = { 4 })
     val scope = rememberCoroutineScope()
 

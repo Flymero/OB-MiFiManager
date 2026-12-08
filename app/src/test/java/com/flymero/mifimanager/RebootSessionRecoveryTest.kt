@@ -81,7 +81,7 @@ class RebootSessionRecoveryTest {
         .client(client).addConverterFactory(GsonConverterFactory.create()).build().create(MiFiApi::class.java)
     private val repository = MiFiRepository(api, auth, client, data)
 
-    @Before fun setUp() { Dispatchers.setMain(dispatcher) }
+    @Before fun setUp() { Dispatchers.setMain(dispatcher); repository.readClock = { dispatcher.scheduler.currentTime } }
     @After fun tearDown() {
         loginGate?.countDown()
         store.clear()
@@ -135,7 +135,7 @@ class RebootSessionRecoveryTest {
         repeat(500) {
             runCurrent()
             if (condition()) return
-            withContext(Dispatchers.IO) { Thread.sleep(10) }
+            Thread.sleep(10) // Keep virtual request deadlines frozen while the synthetic OkHttp thread runs.
         }
         error("Synthetic request did not complete")
     }
@@ -173,10 +173,10 @@ class RebootSessionRecoveryTest {
         offlineReads = 1
         vm.restartDevice()
         pumpUntil { count("json_device_restart") == 1 }
-        repeat(8) {
+        repeat(400) {
             if (repository.operations.state.value.phase == OperationPhase.Pending) {
-                advanceTimeBy(5_001)
-                withContext(Dispatchers.IO) { Thread.sleep(100) }
+                advanceTimeBy(100)
+                Thread.sleep(10)
                 runCurrent()
             }
         }
@@ -215,6 +215,7 @@ class RebootSessionRecoveryTest {
         assertTrue(complete { repository.getStatusInfo() }.isFailure)
         assertTrue(auth.authenticated.value)
         assertFalse(auth.sessionExpired.value)
+        repository.retryReadsNow()
         assertTrue(complete { repository.getStatusInfo() }.isSuccess)
     }
 

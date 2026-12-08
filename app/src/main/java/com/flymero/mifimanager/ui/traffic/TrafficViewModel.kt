@@ -35,7 +35,9 @@ class TrafficViewModel @Inject constructor(
     fun setActive(active: Boolean) {
         polling?.cancel()
         if (active) polling = viewModelScope.launch {
-            while (isActive) { refresh(); delay(15_000) }
+            repository.observeRead<StatisticsInfo>("getStatisticsInfo", 10_000).collect {
+                _state.value = _state.value.copy(stats = it.getOrDefault(StatisticsInfo()), isLoading = false)
+            }
         }
     }
 

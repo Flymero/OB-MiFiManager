@@ -37,6 +37,7 @@ class DevicesViewModel @Inject constructor(
     }))
     val state: StateFlow<DevicesState> = _state
     private var active = false
+    private var detailVisible = false
     private var polling: Job? = null
     private var request: Job? = null
     private var reading = false
@@ -48,7 +49,7 @@ class DevicesViewModel @Inject constructor(
                 deviceInfo = DeviceManagementInfo(), devicesReady = false, isLoading = false)
             if ("*" in failed || "getWlanMacFiltersInfo" in failed) current = current.copy(
                 macFiltersInfo = WlanMacFiltersInfo(), macFiltersReady = false)
-            _state.value = current
+            _state.value = current.copy(error = "设备或过滤信息读取失败")
         }
         viewModelScope.launch {
             repository.operations.state.collect { operation ->
@@ -56,32 +57,44 @@ class DevicesViewModel @Inject constructor(
                 val pending = operation.owner == "devices" && operation.phase == OperationPhase.Pending
                 _state.value = _state.value.copy(isActing = pending)
                 if (wasActing && !pending && active) {
-                    refresh(automatic = true)
                     schedulePolling()
                 }
             }
         }
     }
 
-    fun setActive(value: Boolean) {
-        if (active == value) return
+    fun setActive(value: Boolean, detail: Boolean = false) {
+        if (active == value && detailVisible == detail) return
+        detailVisible = detail
         active = value
         polling?.cancel()
         if (!value) request?.cancel()
-        if (value) { refresh(automatic = true); schedulePolling() }
+        if (value) schedulePolling()
     }
 
     private fun schedulePolling() {
         polling?.cancel()
         if (!active) return
         polling = viewModelScope.launch {
-            request?.join()
-            while (isActive) {
-                delay(15_000)
-                refresh(automatic = true)
-                request?.join()
+            launch {
+                repository.observeRead<DeviceManagementInfo>("getDeviceManagementInfo", 15_000).collect { result ->
+                    _state.value = _state.value.copy(deviceInfo = result.getOrDefault(DeviceManagementInfo()),
+                        devicesReady = result.isSuccess, isLoading = false)
+                    clearRecoveredError()
+                }
+            }
+            if (!detailVisible) launch {
+                repository.observeRead<WlanMacFiltersInfo>("getWlanMacFiltersInfo", 60_000).collect { result ->
+                    _state.value = _state.value.copy(macFiltersInfo = result.getOrDefault(WlanMacFiltersInfo()),
+                        macFiltersReady = result.isSuccess)
+                    clearRecoveredError()
+                }
             }
         }
+    }
+
+    private fun clearRecoveredError() {
+        if (_state.value.devicesReady && _state.value.macFiltersReady) _state.value = _state.value.copy(error = null)
     }
 
     fun refresh(automatic: Boolean = false) {
@@ -98,15 +111,14 @@ class DevicesViewModel @Inject constructor(
             }
             return
         }
+        if (!automatic) repository.retryReadsNow()
         reading = true
-        if (!automatic) polling?.cancel()
         _state.value = _state.value.copy(isRefreshing = !automatic)
         request = viewModelScope.launch {
             try { read() }
             finally {
                 reading = false
                 _state.value = _state.value.copy(isRefreshing = false)
-                if (!automatic) schedulePolling()
             }
         }
     }
@@ -150,7 +162,7 @@ class DevicesViewModel @Inject constructor(
         var failure: String? = null
         var stable = 0
         repository.operations.start(label, 15_000, owner = "devices",
-            verifyImmediately = true, verificationIntervalMillis = 700,
+            verifyImmediately = true, verificationIntervalMillis = 1_000,
             submit = {
                 val result = if (blocked) repository.blockDevice(mac) else repository.unblockDevice(mac)
                 accepted = result.getOrNull()?.isSuccess == true || isUncertainWriteFailure(result.exceptionOrNull())

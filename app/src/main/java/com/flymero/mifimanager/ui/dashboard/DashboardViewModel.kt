@@ -101,6 +101,10 @@ class DashboardViewModel @Inject constructor(
     private var ordersRevision = -1L
     private var ordersLoaded = false
     private var orderRequest: Job? = null
+    private var orderPolling: Job? = null
+    private var ordersLoadedAt = 0L
+    private var ordersVisible = false
+    private var orderToken = 0L
 
     init {
         repository.observeReadFailures(viewModelScope) { failed ->
@@ -123,8 +127,10 @@ class DashboardViewModel @Inject constructor(
                 if (ordersRevision != plan.ordersRevision) {
                     ordersRevision = plan.ordersRevision
                     ordersLoaded = false
+                    ordersLoadedAt = 0L
                     orderRequest?.cancel()
                     _state.value = _state.value.copy(orderList = emptyList(), isOrderLoading = false, orderError = null)
+                    if (ordersVisible) setOrdersVisible(true)
                 }
                 _state.value = _state.value.copy(planInfo = plan.info, isPlanRefreshing = plan.refreshing,
                     showPlanHint = plan.info != null && !dataStore.hasSeenPlanUsageHint())
@@ -137,20 +143,24 @@ class DashboardViewModel @Inject constructor(
         if (active == value) return
         active = value
         stopPolling()
+        if (!value) manual?.cancel()
         if (value && manual?.isActive != true) startPolling()
     }
 
     private fun stopPolling() { polling.forEach { it.cancel() }; polling.clear() }
-    private fun startPolling(immediate: Boolean = true) {
-        fun poll(interval: Long, read: suspend () -> Unit) {
-            polling += viewModelScope.launch {
-                if (!immediate) delay(interval)
-                while (isActive) { read(); delay(interval) }
-            }
+    private fun startPolling() {
+        polling += viewModelScope.launch {
+            repository.observeRead<StatusInfo>("getStatusInfo", 2_000).collect { updateStatus(it) }
         }
-        poll(1_000) { if (!_state.value.cellularConnecting) refreshStatus() }
-        poll(5_000) { if (!_state.value.cellularConnecting) { refreshHomepage(); refreshStatistics() } }
-        poll(15_000) { refreshEngineering() }
+        polling += viewModelScope.launch {
+            repository.observeRead<HomepageInfo>("getHomepageInfo", 15_000).collect { updateHomepage(it) }
+        }
+        if (DashboardCardType.TrafficStats in _state.value.dashboardCards) polling += viewModelScope.launch {
+            repository.observeRead<StatisticsInfo>("getStatisticsInfo", 10_000).collect { updateStatistics(it) }
+        }
+        if (DashboardCardType.NetworkConnection in _state.value.dashboardCards) polling += viewModelScope.launch {
+            repository.observeRead<EngineeringInfo>("getEngineeringInfo", 30_000).collect { updateEngineering(it) }
+        }
         polling += viewModelScope.launch {
             while (isActive) {
                 delay(1_000)
@@ -162,27 +172,26 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun refresh() {
-        if (_state.value.cellularConnecting) return
+        if (_state.value.cellularConnecting || manual?.isActive == true) return
+        repository.retryReadsNow()
         _state.value = _state.value.copy(isRefreshing = true)
         if (manual?.isActive != true) {
-            stopPolling()
             manual = viewModelScope.launch {
                 try {
                     coroutineScope {
                         launch { refreshStatus() }
                         launch { refreshHomepage() }
-                        launch { refreshStatistics() }
-                        launch { refreshEngineering() }
-                        launch { repository.getWanPdpContextInfo() }
+                        if (DashboardCardType.TrafficStats in _state.value.dashboardCards) launch { refreshStatistics() }
+                        if (DashboardCardType.NetworkConnection in _state.value.dashboardCards) launch { refreshEngineering() }
                     }
                 } finally {
-                    if (active) startPolling(immediate = false)
+                    _state.value = _state.value.copy(isRefreshing = false)
+                    if (active && polling.isEmpty()) startPolling()
                 }
             }
         }
         if (planRequest?.isActive != true) planRequest = viewModelScope.launch { repository.getPlanInfo() }
-        // The gesture acknowledges dispatch. Local and external requests finish independently.
-        viewModelScope.launch { yield(); _state.value = _state.value.copy(isRefreshing = false) }
+        // The local refresh indicator and external plan progress finish independently.
     }
 
     private fun loadDashboardCards() {
@@ -195,6 +204,7 @@ class DashboardViewModel @Inject constructor(
         val normalizedCards = cards.distinct().ifEmpty { DashboardCardType.defaultOrder }
         dataStore.setDashboardCardIds(normalizedCards.map { it.id })
         _state.value = _state.value.copy(dashboardCards = normalizedCards)
+        if (active && manual?.isActive != true) { stopPolling(); startPolling() }
     }
 
     fun moveDashboardCard(fromIndex: Int, toIndex: Int) {
@@ -236,8 +246,8 @@ class DashboardViewModel @Inject constructor(
         return true
     }
 
-    private suspend fun refreshStatus(): Boolean {
-        val statusResult = repository.getStatusInfo()
+    private suspend fun refreshStatus(): Boolean = updateStatus(repository.getStatusInfo())
+    private fun updateStatus(statusResult: Result<StatusInfo>): Boolean {
         val status = statusResult.getOrDefault(StatusInfo())
 
         val apiUptime = status.runSeconds.toLongOrNull() ?: 0
@@ -288,8 +298,8 @@ class DashboardViewModel @Inject constructor(
         )
     }
 
-    private suspend fun refreshStatistics(): Boolean {
-        val result = repository.getStatisticsInfo()
+    private suspend fun refreshStatistics(): Boolean = updateStatistics(repository.getStatisticsInfo())
+    private fun updateStatistics(result: Result<StatisticsInfo>): Boolean {
         val stats = result.getOrDefault(StatisticsInfo())
         if (stats != _state.value.statisticsInfo) {
             _state.value = _state.value.copy(statisticsInfo = stats)
@@ -297,8 +307,8 @@ class DashboardViewModel @Inject constructor(
         return result.isSuccess
     }
 
-    private suspend fun refreshEngineering(): Boolean {
-        val result = repository.getEngineeringInfo()
+    private suspend fun refreshEngineering(): Boolean = updateEngineering(repository.getEngineeringInfo())
+    private fun updateEngineering(result: Result<EngineeringInfo>): Boolean {
         val engineering = result.getOrDefault(EngineeringInfo())
         val lte = engineering.lte
         val bandSummary = if (lte != null && lte.band.isNotBlank()) {
@@ -324,7 +334,7 @@ class DashboardViewModel @Inject constructor(
         val token = repository.claimMutation() ?: return
         _state.value = _state.value.copy(cellularConnecting = true)
         var failure: String? = null
-        repository.operations.start("蜂窝网络切换", 90_000, submit = {
+        repository.operations.start("蜂窝网络切换", 90_000, verifyImmediately = true, submit = {
             val result = repository.toggleCellular(false)
             val accepted = result.getOrNull()?.isSuccess == true || isUncertainWriteFailure(result.exceptionOrNull())
             if (!accepted) failure = operationFailureMessage(result.exceptionOrNull(), "蜂窝网络切换")
@@ -344,17 +354,39 @@ class DashboardViewModel @Inject constructor(
         _state.value = _state.value.copy(refreshMessage = null)
     }
 
+    fun setOrdersVisible(visible: Boolean) {
+        ordersVisible = visible
+        orderPolling?.cancel()
+        orderToken++
+        orderRequest?.cancel()
+        _state.value = _state.value.copy(isOrderLoading = false)
+        if (!visible) return
+        orderPolling = viewModelScope.launch {
+            while (isActive) {
+                val age = repository.readClock() - ordersLoadedAt
+                if (!ordersLoaded || age >= 60_000) {
+                    fetchOrders()
+                    orderRequest?.join()
+                }
+                val remaining = if (ordersLoaded && _state.value.orderError == null) 60_000 - (repository.readClock() - ordersLoadedAt) else 60_000
+                delay(remaining.coerceAtLeast(1))
+            }
+        }
+    }
+
     fun fetchOrders() {
-        if (ordersLoaded || _state.value.isOrderLoading) return
+        if (!ordersVisible || (ordersLoaded && repository.readClock() - ordersLoadedAt < 60_000) || _state.value.isOrderLoading) return
+        val token = ++orderToken
         val revision = ordersRevision
         val generation = repository.generation
         _state.value = _state.value.copy(isOrderLoading = true, orderError = null)
         orderRequest = viewModelScope.launch {
           try {
             val result = repository.getOrderList()
-            if (revision != repository.planState.value.ordersRevision || generation != repository.generation) return@launch
+            if (token != orderToken || revision != repository.planState.value.ordersRevision || generation != repository.generation) return@launch
             if (result.isSuccess && result.getOrNull()?.isSuccess == true) {
                 ordersLoaded = true
+                ordersLoadedAt = repository.readClock()
                 _state.value = _state.value.copy(
                     orderList = result.getOrNull()?.data ?: emptyList(),
                     isOrderLoading = false
@@ -368,7 +400,7 @@ class DashboardViewModel @Inject constructor(
                         ?: "获取订单失败"
                 )
             }
-          } finally { _state.value = _state.value.copy(isOrderLoading = false) }
+          } finally { if (token == orderToken) _state.value = _state.value.copy(isOrderLoading = false) }
         }
     }
 }

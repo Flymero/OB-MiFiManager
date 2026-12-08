@@ -46,6 +46,8 @@ class InternetAuthViewModel @Inject constructor(
     private var verificationVersion = 0L
     private var sendJob: Job? = null
     private var verifyJob: Job? = null
+    private var subscription: Job? = null
+    private var refreshJob: Job? = null
 
     init {
         repository.observeReadFailures(viewModelScope) { failed ->
@@ -59,34 +61,31 @@ class InternetAuthViewModel @Inject constructor(
                 if (expired) invalidateSession()
             }
         }
-        refresh()
+    }
+
+    fun setActive(active: Boolean) {
+        subscription?.cancel()
+        if (!active) { refreshJob?.cancel(); return }
+        subscription = viewModelScope.launch {
+            updateTerminals(repository.getSmsAuthTerminalList(maxAge = 15_000))
+        }
+    }
+
+    private fun updateTerminals(result: Result<com.flymero.mifimanager.data.model.SmsAuthTerminalList>) {
+        if (!sessionIsCurrent()) { invalidateSession(); return }
+        _state.value = _state.value.copy(terminals = result.getOrNull()?.terminalList.orEmpty(),
+            isLoading = false, ready = result.isSuccess, error = if (result.isSuccess) null else "上网认证不可用")
     }
 
     fun refresh() {
         if (!sessionIsCurrent()) { invalidateSession(); return }
         if (_state.value.isRefreshing || _state.value.isSendingSms || _state.value.isVerifyingCode ||
             (_state.value.smsSent && _state.value.ready)) return
+        repository.retryReadsNow()
         _state.value = _state.value.copy(isRefreshing = true)
-        viewModelScope.launch {
-          try {
-            val result = repository.getSmsAuthTerminalList()
-            currentCoroutineContext().ensureActive()
-            if (!sessionIsCurrent()) { invalidateSession(); return@launch }
-            if (result.isSuccess) {
-                _state.value = _state.value.copy(
-                    terminals = result.getOrNull()?.terminalList ?: emptyList(),
-                    isLoading = false,
-                    ready = true,
-                    error = null
-                )
-            } else {
-                _state.value = _state.value.copy(
-                    isLoading = false,
-                    terminals = emptyList(), ready = false,
-                    error = "上网认证不可用"
-                )
-            }
-          } finally { _state.value = _state.value.copy(isRefreshing = false) }
+        refreshJob = viewModelScope.launch {
+            try { updateTerminals(repository.getSmsAuthTerminalList()) }
+            finally { _state.value = _state.value.copy(isRefreshing = false) }
         }
     }
 
@@ -142,8 +141,11 @@ class InternetAuthViewModel @Inject constructor(
                         isVerifyingCode = false,
                         actionResult = "认证成功"
                     )
-                    delay(1500)
-                    if (acceptResult(version)) refresh()
+                    updateTerminals(repository.getSmsAuthTerminalList())
+                    if (_state.value.terminals.none { it.terminalMac.equals(mac, true) && it.isAuthenticated() }) {
+                        delay(2_000)
+                        if (acceptResult(version)) updateTerminals(repository.getSmsAuthTerminalList())
+                    }
                 } else {
                     _state.value = _state.value.copy(
                         actionResult = smsFailureMessage(result, "验证失败")

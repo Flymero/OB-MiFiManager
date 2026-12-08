@@ -1,5 +1,6 @@
 package com.flymero.mifimanager.ui.wifi
 
+import com.flymero.mifimanager.ui.theme.SheetSystemBarsEffect
 import com.flymero.mifimanager.ui.components.ExpressiveRefreshBox
 import com.flymero.mifimanager.ui.components.PageActivityEffect
 import androidx.compose.animation.AnimatedVisibility
@@ -527,6 +528,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
 
     if (showSecurityModeSheet) {
         ModalBottomSheet(onDismissRequest = { showSecurityModeSheet = false }) {
+            SheetSystemBarsEffect()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

@@ -6,6 +6,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.flymero.mifimanager.ui.theme.SheetSystemBarsEffect
 import com.flymero.mifimanager.ui.components.PageActivityEffect
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -20,6 +21,7 @@ fun SignalBottomSheet(onDismiss: () -> Unit, viewModel: SignalViewModel = hiltVi
         modifier = Modifier.fillMaxHeight(),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        SheetSystemBarsEffect(containerColor = MaterialTheme.colorScheme.surface)
         Column(Modifier.fillMaxSize().navigationBarsPadding()) {
             Text("信号详情", style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))

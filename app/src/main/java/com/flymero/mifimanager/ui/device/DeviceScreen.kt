@@ -1,5 +1,7 @@
 package com.flymero.mifimanager.ui.device
 
+import com.flymero.mifimanager.ui.theme.SheetSystemBarsEffect
+import com.flymero.mifimanager.ui.theme.DialogSystemBarsEffect
 import com.flymero.mifimanager.ui.components.ExpressiveRefreshBox
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -15,7 +17,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -146,8 +147,7 @@ fun DeviceScreen(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp)
-                .navigationBarsPadding(),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             val themeControl = LocalThemeControl.current
@@ -293,6 +293,7 @@ fun DeviceScreen(
 
     if (showNetworkModeSheet) {
         ModalBottomSheet(onDismissRequest = { showNetworkModeSheet = false }) {
+            SheetSystemBarsEffect()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -378,6 +379,7 @@ fun DeviceScreen(
             onDismissRequest = { showPasswordDialog = false },
             title = { Text("修改管理密码") },
             text = {
+                DialogSystemBarsEffect()
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = newPwd,

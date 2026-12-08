@@ -1,5 +1,6 @@
 package com.flymero.mifimanager.ui.devices
 
+import com.flymero.mifimanager.ui.theme.SheetSystemBarsEffect
 import com.flymero.mifimanager.ui.components.ExpressiveRefreshBox
 import com.flymero.mifimanager.ui.components.PageActivityEffect
 import android.content.ClipData
@@ -249,6 +250,7 @@ fun DevicesScreen(
 
     selectedDevice?.let { selected -> allClients.firstOrNull { it.mac == selected.mac } }?.let { device ->
         ModalBottomSheet(onDismissRequest = { selectedDevice = null }) {
+            SheetSystemBarsEffect()
             DeviceTrafficDetailSheet(device = device, context = context)
         }
     }

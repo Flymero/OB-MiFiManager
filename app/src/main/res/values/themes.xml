@@ -1,4 +1,63 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.MiFiManager" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Base.V26.Theme.MiFiManager" parent="android:Theme.Material.NoActionBar">
+        <item name="mifiSplashSurface">@color/splash_surface</item>
+        <item name="mifiSplashPrimary">@color/splash_primary</item>
+        <item name="mifiLightSystemBars">@bool/splash_light_system_bars</item>
+        <item name="android:colorBackground">?attr/mifiSplashSurface</item>
+        <item name="android:windowBackground">?attr/mifiSplashSurface</item>
+        <item name="android:colorAccent">?attr/mifiSplashPrimary</item>
+        <item name="android:windowLightStatusBar">?attr/mifiLightSystemBars</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+    </style>
+
+    <style name="Base.Theme.MiFiManager" parent="Base.V26.Theme.MiFiManager" />
+    <style name="Theme.MiFiManager" parent="Base.Theme.MiFiManager" />
+
+    <style name="Theme.MiFiManager.Light" parent="Theme.MiFiManager">
+        <item name="mifiSplashSurface">@color/splash_surface_light</item>
+        <item name="mifiSplashPrimary">@color/splash_primary_light</item>
+        <item name="mifiLightSystemBars">true</item>
+    </style>
+
+    <style name="Theme.MiFiManager.Dark" parent="Theme.MiFiManager">
+        <item name="mifiSplashSurface">@color/splash_surface_dark</item>
+        <item name="mifiSplashPrimary">@color/splash_primary_dark</item>
+        <item name="mifiLightSystemBars">false</item>
+    </style>
+
+    <!-- The no-icon-background variant keeps the logo directly on the tonal surface. -->
+    <style name="Base.V26.Theme.MiFiManager.Starting" parent="Theme.SplashScreen">
+        <item name="mifiSplashSurface">@color/splash_surface</item>
+        <item name="mifiSplashPrimary">@color/splash_primary</item>
+        <item name="mifiLightSystemBars">@bool/splash_light_system_bars</item>
+        <item name="windowSplashScreenBackground">?attr/mifiSplashSurface</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash</item>
+        <item name="postSplashScreenTheme">@style/Theme.MiFiManager</item>
+        <item name="android:colorBackground">?attr/mifiSplashSurface</item>
+        <item name="android:windowLightStatusBar">?attr/mifiLightSystemBars</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+    </style>
+
+    <style name="Base.Theme.MiFiManager.Starting" parent="Base.V26.Theme.MiFiManager.Starting" />
+    <style name="Theme.MiFiManager.Starting" parent="Base.Theme.MiFiManager.Starting" />
+
+    <!-- Stable names are persisted by Android 12+ for the next cold start. -->
+    <style name="Theme.MiFiManager.Starting.Light" parent="Theme.MiFiManager.Starting">
+        <item name="mifiSplashSurface">@color/splash_surface_light</item>
+        <item name="mifiSplashPrimary">@color/splash_primary_light</item>
+        <item name="mifiLightSystemBars">true</item>
+        <item name="postSplashScreenTheme">@style/Theme.MiFiManager.Light</item>
+    </style>
+
+    <style name="Theme.MiFiManager.Starting.Dark" parent="Theme.MiFiManager.Starting">
+        <item name="mifiSplashSurface">@color/splash_surface_dark</item>
+        <item name="mifiSplashPrimary">@color/splash_primary_dark</item>
+        <item name="mifiLightSystemBars">false</item>
+        <item name="postSplashScreenTheme">@style/Theme.MiFiManager.Dark</item>
+    </style>
 </resources>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <attr name="mifiSplashSurface" format="color" />
+    <attr name="mifiSplashPrimary" format="color" />
+    <attr name="mifiLightSystemBars" format="boolean" />
+    <bool name="splash_light_system_bars">true</bool>
+</resources>

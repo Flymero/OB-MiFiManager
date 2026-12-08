@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.flymero.mifimanager.data.model.DhcpInfo
 import com.flymero.mifimanager.data.model.RouterValidation
+import com.flymero.mifimanager.ui.theme.SheetSystemBarsEffect
 import com.flymero.mifimanager.ui.components.InfoRow
 import com.flymero.mifimanager.ui.components.MiFiActionContent
 import com.flymero.mifimanager.ui.theme.mifiDefaultSpatialSpec
@@ -75,6 +76,7 @@ internal fun NetworkSettingsSheetContainer(
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
         )
     ) {
+        SheetSystemBarsEffect()
         // IME insets already animate with the platform; do not animate them a second time.
         Box(Modifier.fillMaxWidth().imePadding()) { content() }
     }

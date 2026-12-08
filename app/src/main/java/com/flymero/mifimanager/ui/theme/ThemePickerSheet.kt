@@ -104,11 +104,7 @@ fun ThemePickerSheet(
     var brightness by rememberSaveable { mutableFloatStateOf(initialHsv[2]) }
     val draft = ThemeSettings(mode, source, presetId, customArgb, style)
     val systemDark = isSystemInDarkTheme()
-    val previewDark = when (mode) {
-        ThemeMode.SYSTEM -> systemDark
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
-    }
+    val previewDark = resolveDarkTheme(mode, systemDark)
     val dynamicAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val validCustomColor = source != ThemeColorSource.CUSTOM || parseThemeHex(hexInput) != null
     val configuration = LocalConfiguration.current
@@ -138,6 +134,7 @@ fun ThemePickerSheet(
             sheetMaxWidth = 640.dp,
             containerColor = MaterialTheme.colorScheme.surface
         ) {
+            SheetSystemBarsEffect(containerColor = MaterialTheme.colorScheme.surface)
             BoxWithConstraints(Modifier.fillMaxWidth().heightIn(max = sheetMaxHeight).imePadding()) {
                 // Use the height left by the sheet/IME so fixed controls cannot consume the viewport.
                 val scrollControls = maxHeight < 360.dp ||

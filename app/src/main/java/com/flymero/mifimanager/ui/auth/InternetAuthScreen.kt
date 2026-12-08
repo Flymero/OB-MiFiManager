@@ -1,5 +1,6 @@
 package com.flymero.mifimanager.ui.auth
 
+import com.flymero.mifimanager.ui.theme.DialogSystemBarsEffect
 import com.flymero.mifimanager.ui.components.ExpressiveRefreshBox
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -206,7 +207,10 @@ private fun AuthTerminalCard(
         AlertDialog(
             onDismissRequest = { showReauthConfirm = false },
             title = { Text("重新认证") },
-            text = { Text("该设备已通过认证，确认要重新认证吗？") },
+            text = {
+                DialogSystemBarsEffect()
+                Text("该设备已通过认证，确认要重新认证吗？")
+            },
             confirmButton = {
                 TextButton(enabled = enabled, shapes = ButtonDefaults.shapes(), contentPadding = ButtonDefaults.TextButtonContentPadding, onClick = {
                     showReauthConfirm = false

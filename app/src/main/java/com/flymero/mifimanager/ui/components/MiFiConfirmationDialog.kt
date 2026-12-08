@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
+import com.flymero.mifimanager.ui.theme.DialogSystemBarsEffect
 import com.flymero.mifimanager.ui.theme.mifiDefaultEffectsSpec
 import com.flymero.mifimanager.ui.theme.mifiDefaultSpatialSpec
 import kotlinx.coroutines.flow.first
@@ -92,6 +93,7 @@ internal fun MiFiConfirmationDialog(
     }
 
     BasicAlertDialog(onDismissRequest = { close(false) }) {
+        DialogSystemBarsEffect(scrimOpacity)
         // Animate the native modal scrim with the content, rather than dimming in one frame.
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { window?.setDimAmount(scrimOpacity.coerceIn(0f, 0.32f)) }

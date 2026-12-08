@@ -7,6 +7,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CellTower
 import androidx.compose.material.icons.filled.Dashboard
@@ -27,6 +32,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -43,6 +49,10 @@ import com.flymero.mifimanager.ui.GlobalMessageBus
 import com.flymero.mifimanager.ui.components.LocalAppToast
 import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 import com.flymero.mifimanager.ui.components.rememberAppToast
+import com.flymero.mifimanager.ui.theme.LocalSystemBarBackgrounds
+import com.flymero.mifimanager.ui.theme.SystemBarBackgrounds
+import com.flymero.mifimanager.ui.theme.SystemBarProtection
+import com.flymero.mifimanager.ui.theme.SystemBarsEffect
 import com.flymero.mifimanager.ui.dashboard.DashboardScreen
 import com.flymero.mifimanager.ui.device.DeviceScreen
 import com.flymero.mifimanager.ui.devices.DevicesScreen
@@ -115,152 +125,164 @@ fun MiFiNavHost() {
         }
     }
 
-    CompositionLocalProvider(LocalAppToast provides appToast) {
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            bottomBar = {
-            if (showBottomBar) {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 0.dp
-                ) {
-                    bottomNavItems.forEach { screen ->
-                        NavigationBarItem(
-                            icon = { Icon(screen.icon, contentDescription = screen.title) },
-                            label = { Text(screen.title) },
-                            selected = navBackStackEntry?.destination?.hierarchy?.any {
-                                it.route == screen.route
-                            } == true,
-                            onClick = {
-                                navController.navigate(screen.route) {
-                                    popUpTo(Screen.Dashboard.route) {
-                                        saveState = true
+    val systemBarBackgrounds = SystemBarBackgrounds(
+        status = MaterialTheme.colorScheme.background,
+        navigation = if (showBottomBar) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.background
+    )
+    SystemBarsEffect(systemBarBackgrounds)
+    CompositionLocalProvider(
+        LocalAppToast provides appToast,
+        LocalSystemBarBackgrounds provides systemBarBackgrounds
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            Scaffold(
+                contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
+                containerColor = MaterialTheme.colorScheme.background,
+                bottomBar = {
+                    if (showBottomBar) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 0.dp
+                        ) {
+                            bottomNavItems.forEach { screen ->
+                                NavigationBarItem(
+                                    icon = { Icon(screen.icon, contentDescription = screen.title) },
+                                    label = { Text(screen.title) },
+                                    selected = navBackStackEntry?.destination?.hierarchy?.any {
+                                        it.route == screen.route
+                                    } == true,
+                                    onClick = {
+                                        navController.navigate(screen.route) {
+                                            popUpTo(Screen.Dashboard.route) {
+                                                saveState = true
+                                            }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
                                     }
+                                )
+                            }
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                NavHost(
+                    navController = navController,
+                    startDestination = "login",
+                    modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding).clipToBounds(),
+                    enterTransition = {
+                        val target = targetState.destination.route?.substringBefore("?")
+                        val initial = initialState.destination.route?.substringBefore("?")
+                        when {
+                            initial == "devices" && target == AUTH_ROUTE -> {
+                                slideIntoContainer(
+                                    AnimatedContentTransitionScope.SlideDirection.Left,
+                                    animationSpec = tween(AUTH_TRANSITION_MS)
+                                ) + fadeIn(tween(180, delayMillis = 40))
+                            }
+                            initial == AUTH_ROUTE && target == "devices" -> {
+                                slideIntoContainer(
+                                    AnimatedContentTransitionScope.SlideDirection.Right,
+                                    animationSpec = tween(AUTH_TRANSITION_MS)
+                                ) + fadeIn(tween(180, delayMillis = 40))
+                            }
+                            target == "dashboard" -> fadeIn(tween(0))
+                            else -> fadeIn(tween(220))
+                        }
+                    },
+                    exitTransition = {
+                        val target = targetState.destination.route?.substringBefore("?")
+                        val initial = initialState.destination.route?.substringBefore("?")
+                        when {
+                            initial == "devices" && target == AUTH_ROUTE -> {
+                                slideOutOfContainer(
+                                    AnimatedContentTransitionScope.SlideDirection.Left,
+                                    animationSpec = tween(AUTH_TRANSITION_MS)
+                                ) + fadeOut(tween(140))
+                            }
+                            initial == AUTH_ROUTE && target == "devices" -> {
+                                slideOutOfContainer(
+                                    AnimatedContentTransitionScope.SlideDirection.Right,
+                                    animationSpec = tween(AUTH_TRANSITION_MS)
+                                ) + fadeOut(tween(140))
+                            }
+                            target == "dashboard" -> fadeOut(tween(0))
+                            else -> fadeOut(tween(180))
+                        }
+                    },
+                    popEnterTransition = {
+                        val target = targetState.destination.route?.substringBefore("?")
+                        val initial = initialState.destination.route?.substringBefore("?")
+                        if (initial == AUTH_ROUTE && target == "devices") {
+                            slideIntoContainer(
+                                AnimatedContentTransitionScope.SlideDirection.Right,
+                                animationSpec = tween(AUTH_TRANSITION_MS)
+                            ) + fadeIn(tween(180, delayMillis = 40))
+                        } else {
+                            fadeIn(tween(220))
+                        }
+                    },
+                    popExitTransition = {
+                        val target = targetState.destination.route?.substringBefore("?")
+                        val initial = initialState.destination.route?.substringBefore("?")
+                        if (initial == AUTH_ROUTE && target == "devices") {
+                            slideOutOfContainer(
+                                AnimatedContentTransitionScope.SlideDirection.Right,
+                                animationSpec = tween(AUTH_TRANSITION_MS)
+                            ) + fadeOut(tween(140))
+                        } else {
+                            fadeOut(tween(180))
+                        }
+                    }
+                ) {
+                    composable(
+                        "login?fromLogout={fromLogout}",
+                        arguments = listOf(navArgument("fromLogout") {
+                            type = NavType.BoolType
+                            defaultValue = false
+                        })
+                    ) { backStackEntry ->
+                        val fromLogout = backStackEntry.arguments?.getBoolean("fromLogout") ?: false
+                        LoginScreen(
+                            fromLogout = fromLogout,
+                            onLoginSuccess = {
+                                if (sessionViewModel.authenticated.value) navController.navigate("dashboard") {
+                                    popUpTo(0) { inclusive = true }
                                     launchSingleTop = true
-                                    restoreState = true
                                 }
                             }
                         )
                     }
+                    composable("dashboard") {
+                        if (authenticated) DashboardScreen() else SessionLoading()
+                    }
+                    composable("wifi") { if (authenticated) WifiScreen() else SessionLoading() }
+                    composable("devices") {
+                        if (authenticated) DevicesScreen(onNavigateToAuth = { navController.navigate(AUTH_ROUTE) }) else SessionLoading()
+                    }
+                    composable(AUTH_ROUTE) {
+                        if (authenticated) InternetAuthScreen(
+                            onNavigateBack = {
+                                if (navController.currentDestination?.route == AUTH_ROUTE) {
+                                    navController.popBackStack()
+                                }
+                            }
+                        ) else SessionLoading()
+                    }
+                    composable("device") {
+                        if (authenticated) DeviceScreen(
+                            onLogout = {
+                                navController.navigate("login?fromLogout=true") {
+                                    popUpTo(0) { inclusive = true }
+                                }
+                            }
+                        ) else SessionLoading()
+                    }
                 }
             }
-        }
-    ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = "login",
-            modifier = Modifier.padding(innerPadding),
-            enterTransition = {
-                val target = targetState.destination.route?.substringBefore("?")
-                val initial = initialState.destination.route?.substringBefore("?")
-                when {
-                    initial == "devices" && target == AUTH_ROUTE -> {
-                        slideIntoContainer(
-                            AnimatedContentTransitionScope.SlideDirection.Left,
-                            animationSpec = tween(AUTH_TRANSITION_MS)
-                        ) + fadeIn(tween(180, delayMillis = 40))
-                    }
-                    initial == AUTH_ROUTE && target == "devices" -> {
-                        slideIntoContainer(
-                            AnimatedContentTransitionScope.SlideDirection.Right,
-                            animationSpec = tween(AUTH_TRANSITION_MS)
-                        ) + fadeIn(tween(180, delayMillis = 40))
-                    }
-                    target == "dashboard" -> fadeIn(tween(0))
-                    else -> fadeIn(tween(220))
-                }
-            },
-            exitTransition = {
-                val target = targetState.destination.route?.substringBefore("?")
-                val initial = initialState.destination.route?.substringBefore("?")
-                when {
-                    initial == "devices" && target == AUTH_ROUTE -> {
-                        slideOutOfContainer(
-                            AnimatedContentTransitionScope.SlideDirection.Left,
-                            animationSpec = tween(AUTH_TRANSITION_MS)
-                        ) + fadeOut(tween(140))
-                    }
-                    initial == AUTH_ROUTE && target == "devices" -> {
-                        slideOutOfContainer(
-                            AnimatedContentTransitionScope.SlideDirection.Right,
-                            animationSpec = tween(AUTH_TRANSITION_MS)
-                        ) + fadeOut(tween(140))
-                    }
-                    target == "dashboard" -> fadeOut(tween(0))
-                    else -> fadeOut(tween(180))
-                }
-            },
-            popEnterTransition = {
-                val target = targetState.destination.route?.substringBefore("?")
-                val initial = initialState.destination.route?.substringBefore("?")
-                if (initial == AUTH_ROUTE && target == "devices") {
-                    slideIntoContainer(
-                        AnimatedContentTransitionScope.SlideDirection.Right,
-                        animationSpec = tween(AUTH_TRANSITION_MS)
-                    ) + fadeIn(tween(180, delayMillis = 40))
-                } else {
-                    fadeIn(tween(220))
-                }
-            },
-            popExitTransition = {
-                val target = targetState.destination.route?.substringBefore("?")
-                val initial = initialState.destination.route?.substringBefore("?")
-                if (initial == AUTH_ROUTE && target == "devices") {
-                    slideOutOfContainer(
-                        AnimatedContentTransitionScope.SlideDirection.Right,
-                        animationSpec = tween(AUTH_TRANSITION_MS)
-                    ) + fadeOut(tween(140))
-                } else {
-                    fadeOut(tween(180))
-                }
-            }
-        ) {
-            composable(
-                "login?fromLogout={fromLogout}",
-                arguments = listOf(navArgument("fromLogout") {
-                    type = NavType.BoolType
-                    defaultValue = false
-                })
-            ) { backStackEntry ->
-                val fromLogout = backStackEntry.arguments?.getBoolean("fromLogout") ?: false
-                LoginScreen(
-                    fromLogout = fromLogout,
-                    onLoginSuccess = {
-                        if (sessionViewModel.authenticated.value) navController.navigate("dashboard") {
-                            popUpTo(0) { inclusive = true }
-                            launchSingleTop = true
-                        }
-                    }
-                )
-            }
-            composable("dashboard") {
-                if (authenticated) DashboardScreen() else SessionLoading()
-            }
-            composable("wifi") { if (authenticated) WifiScreen() else SessionLoading() }
-            composable("devices") {
-                if (authenticated) DevicesScreen(onNavigateToAuth = { navController.navigate(AUTH_ROUTE) }) else SessionLoading()
-            }
-            composable(AUTH_ROUTE) {
-                if (authenticated) InternetAuthScreen(
-                    onNavigateBack = {
-                        if (navController.currentDestination?.route == AUTH_ROUTE) {
-                            navController.popBackStack()
-                        }
-                    }
-                ) else SessionLoading()
-            }
-            composable("device") {
-                if (authenticated) DeviceScreen(
-                    onLogout = {
-                        navController.navigate("login?fromLogout=true") {
-                            popUpTo(0) { inclusive = true }
-                        }
-                    }
-                ) else SessionLoading()
-            }
+            SystemBarProtection(systemBarBackgrounds)
         }
     }
-}
 }
 
 @Composable

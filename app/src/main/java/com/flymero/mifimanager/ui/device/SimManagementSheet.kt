@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.flymero.mifimanager.data.model.SimInfo
+import com.flymero.mifimanager.ui.theme.SheetSystemBarsEffect
 import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
 
@@ -61,6 +62,7 @@ internal fun SimManagementSheet(
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
         )
     ) {
+        SheetSystemBarsEffect()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

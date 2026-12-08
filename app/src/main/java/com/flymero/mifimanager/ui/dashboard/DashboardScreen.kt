@@ -1,5 +1,6 @@
 package com.flymero.mifimanager.ui.dashboard
 
+import com.flymero.mifimanager.ui.theme.SheetSystemBarsEffect
 import com.flymero.mifimanager.ui.components.ExpressiveRefreshBox
 import com.flymero.mifimanager.ui.components.PageActivityEffect
 import com.flymero.mifimanager.ui.signal.SignalBottomSheet
@@ -386,6 +387,7 @@ fun DashboardScreen(
             onDismissRequest = { showAddCards = false },
             containerColor = MaterialTheme.colorScheme.surface
         ) {
+            SheetSystemBarsEffect(containerColor = MaterialTheme.colorScheme.surface)
             AddDashboardCardsSheet(
                 missingCards = missingCards,
                 onAdd = viewModel::addDashboardCard,
@@ -441,6 +443,7 @@ private fun PackageDetailBottomSheet(
         containerColor = MaterialTheme.colorScheme.surface,
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !showOrders)
     ) {
+        SheetSystemBarsEffect(containerColor = MaterialTheme.colorScheme.surface)
         BackHandler(enabled = showOrders, onBack = returnToPlan)
 
         AnimatedContent(

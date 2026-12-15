@@ -8,12 +8,14 @@ An Android management app for LTE portable WiFi hotspots, providing a native Mat
 
 ## Download and Get Started
 
-1. Download the APK from [GitHub Releases](https://github.com/Flymero/OB-MiFiManager/releases/latest).
+1. Download [MiFiManager-v2.6.5.apk](https://github.com/Flymero/OB-MiFiManager/releases/download/v2.6.5/MiFiManager-v2.6.5.apk) or browse [all releases](https://github.com/Flymero/OB-MiFiManager/releases).
 2. Connect your phone to the supported MiFi router's WiFi network.
 3. Open the app and enter the router's admin username and password.
 4. Optionally enter a recharge/query number to enable data plan and order queries.
 
-Release APKs use the Android debug signing configuration with R8 code minification/obfuscation and resource shrinking enabled. Local and CI debug keystores can differ, so APKs built in different environments may not install as updates to each other.
+**Upgrading from v2.6.0?** The two GitHub Release APKs share the same signing certificate. Install v2.6.5 over v2.6.0 without uninstalling the app.
+
+Release APKs use the Android debug signing configuration with R8 code minification, obfuscation, and resource shrinking enabled. Local and CI debug keystores can differ, so APKs built in different environments may not install as updates to each other.
 
 ## Supported Devices
 
@@ -26,14 +28,14 @@ Feature availability depends on the router firmware. Data plan queries support t
 
 ### Dashboard
 
-- Signal strength, battery, connection status, and network speed
+- A compact status card shows signal strength, battery level, download and upload speeds, and the online device count
+- Tap **Signal strength** to open the signal monitor or **Online devices** to go straight to the online list
 - Customizable cards: add, remove, and reorder the dashboard layout
 - Data plan usage progress bar; tap for details and the last successful update time
 - Cellular network toggle
 - Session / total traffic statistics
 - Live uptime counter
 - Router unreachable state detection and display
-- Animated battery, signal, and connection state transitions
 
 ### Signal Monitor
 
@@ -44,28 +46,28 @@ Feature availability depends on the router firmware. Data plan queries support t
 ### WiFi Settings
 
 - Enable / disable WiFi, with confirmation before switching it off
-- View / change WiFi name and password
-- Security mode selection via bottom sheet (WPA-PSK, WPA2-PSK, WPA3-SAE, Mixed, WPA2/WPA3)
-- Recommended / insecure labels on encryption options
-- Advanced: channel, bandwidth, max clients, AP isolation, and SSID broadcast, with confirmation before hiding the SSID
+- Change the WiFi name, password, and SSID visibility, with confirmation before hiding the SSID
+- Choose from the router's supported security modes, with labels for recommended and insecure options
+- Advanced settings: channel, bandwidth, maximum clients, and AP isolation
 - WiFi auto-off timer (10-60 minutes)
+- Save or undo network, advanced, and timer settings independently. Leaving the page with unsaved changes prompts for confirmation.
 - WPS push-button and PIN pairing
 
 ### Device List
 
-- Online / offline / blocked device tabs with swipe pager
-- Device detail bottom sheet (connection duration, traffic activity, MAC, IP)
-- Block / unblock devices (current device protected from self-blocking)
-- Copy MAC address
-- First connection time and total connection duration on each card
+- Swipe between **All**, **Online**, **Blocked**, and **Offline**. The All tab groups devices by status and includes connection history.
+- Tap a device to see its MAC and IP addresses, connection type, first connection time, total connected time, and traffic activity.
+- Use the device menu to copy its MAC address or block and unblock it. You cannot block the device you are using.
 
 ### Device Management
 
-- Device info: model, firmware, IMEI, ICCID, serial number
+- The device info card shows the model and firmware version. Open **Device details** for the full firmware and hardware versions, release date, and device and SIM identifiers.
+- Copy the IMEI, MAC address, serial number, or ICCID directly from device details when available.
 - SIM summary with the current mode and carrier; choose SIM 1, SIM 2, or automatic selection in a bottom sheet
 - Network mode switching via bottom sheet (based on device capability)
 - Local network card with DHCP details, automatic / custom DNS, and static IP bindings
 - MAC blacklist management (add / remove / enable / disable)
+- Local network and MAC blacklist summaries stay visible while their detail sheets refresh.
 - Disconnect-aware blacklist operations with auto-refresh after reconnect
 - Actions card with factory reset, admin password change, restart, and logout
 - Material 3 Expressive confirmation dialogs for restart and factory reset
@@ -87,9 +89,10 @@ Feature availability depends on the router firmware. Data plan queries support t
 
 ## Appearance
 
-- Follow the system theme, or choose light / dark mode.
-- Choose preset colors, a custom color and palette style, or wallpaper colors on Android 12+.
-- Open the appearance picker from the login or settings page; preferences persist across app restarts.
+- Tap the palette icon on the login or settings page to preview **System**, **Light**, and **Dark** modes side by side.
+- Pick one of seven preset colors or enter a custom HEX value and adjust hue, saturation, and brightness. Compare nine palette styles using live color swatches.
+- On Android 12 and newer, you can use the system wallpaper colors instead.
+- Apply a theme to save it across restarts. Cancel or dismiss the picker to keep your current theme.
 - System bars and the splash screen follow the selected appearance. The system gesture navigation indicator stays visible.
 - Settings sheets, confirmations, and user interactions use Material 3 Expressive motion; initial WiFi data loading does not animate switches as if they were user actions.
 

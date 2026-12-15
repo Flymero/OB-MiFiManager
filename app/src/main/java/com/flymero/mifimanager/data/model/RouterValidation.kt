@@ -48,23 +48,24 @@ object RouterValidation {
         return if (count == null || count !in 1..limit) "最大连接数须为 1–$limit" else null
     }
 
+    fun supportsWifiMode(current: WlanSecurityInfo, mode: String): Boolean = when (mode) {
+        "None" -> true
+        "Mixed" -> current.mixed != null
+        "WPA-PSK" -> current.wpaPsk != null
+        "WPA2-PSK" -> current.wpa2Psk != null
+        "WPA3-SAE" -> current.wpa3Sae != null
+        "WPA2-WPA3" -> current.wpa2Wpa3 != null
+        "WEP" -> current.wep != null
+        "WAPI-PSK" -> current.wapiPsk != null
+        else -> false
+    }
+
     fun wifiSecurityError(current: WlanSecurityInfo, ssid: String, password: String, mode: String): String? {
         if (ssid.trim().isEmpty()) return "WiFi 名称不能为空"
         if (ssid.toByteArray(Charsets.UTF_8).size > 32) return "WiFi 名称不能超过 32 字节"
         if (ssid.any { it.isISOControl() }) return "WiFi 名称含无效字符"
         if (ssid != current.decodedSsid() && ssid.any { it.code > 127 || it in ",\";\\'<>?^" }) return "请使用英文、数字或常用符号命名"
-        val supported = when (mode) {
-            "None" -> true
-            "Mixed" -> current.mixed != null
-            "WPA-PSK" -> current.wpaPsk != null
-            "WPA2-PSK" -> current.wpa2Psk != null
-            "WPA3-SAE" -> current.wpa3Sae != null
-            "WPA2-WPA3" -> current.wpa2Wpa3 != null
-            "WEP" -> current.wep != null
-            "WAPI-PSK" -> current.wapiPsk != null
-            else -> false
-        }
-        if (!supported) return "此加密方式不可用，请刷新"
+        if (!supportsWifiMode(current, mode)) return "此加密方式不可用，请刷新"
         if (mode == "None") return null
         // Preserve an existing key even when older firmware used different validation rules.
         if (mode == current.mode && password == current.currentKey() && password.isNotEmpty()) return null

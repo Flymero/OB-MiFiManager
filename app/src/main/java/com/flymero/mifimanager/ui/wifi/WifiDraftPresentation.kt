@@ -18,6 +18,15 @@ internal data class WifiWlanDraft(
     val apIsolate: Boolean, val autoOff: Boolean, val autoOffMinutes: String,
     val autoChannel: Boolean, val channel: String, val bandwidth: String, val maxClients: String
 ) {
+    fun withTimer(source: WifiWlanDraft) = copy(autoOff = source.autoOff, autoOffMinutes = source.autoOffMinutes)
+
+    fun sameAdvancedAs(other: WifiWlanDraft) = apIsolate == other.apIsolate &&
+        maxClients == other.maxClients && autoChannel == other.autoChannel &&
+        (autoChannel || (channel == other.channel && bandwidth == other.bandwidth))
+
+    fun sameTimerAs(other: WifiWlanDraft) = autoOff == other.autoOff &&
+        (!autoOff || autoOffMinutes == other.autoOffMinutes)
+
     companion object {
         fun from(info: WlanInfo) = WifiWlanDraft(
             info.apIsolate == "1", info.wifiSleepTime != "0",
@@ -33,12 +42,26 @@ internal data class WifiEditorPresentation(
     val securityReady: Boolean, val wlanReady: Boolean,
     val securityReadRevision: Int = 0, val wlanReadRevision: Int = 0
 ) {
+    val securityChanged get() = security != securityBaseline
+    val advancedChanged get() = !wlan.sameAdvancedAs(wlanBaseline)
+    val timerChanged get() = !wlan.sameTimerAs(wlanBaseline)
+    // Leaving the page does not cancel a submitted write; only warn about other drafts.
+    fun hasUnsavedChanges(savingAction: WifiAction? = null) =
+        (securityChanged && savingAction != WifiAction.Security) ||
+            (advancedChanged && savingAction != WifiAction.Advanced) ||
+            (timerChanged && savingAction != WifiAction.AutoOff)
+
+    fun undoAdvanced() = copy(wlan = wlanBaseline.withTimer(wlan))
+    fun undoTimer() = copy(wlan = wlan.withTimer(wlanBaseline))
+
     fun sync(securityInfo: WlanSecurityInfo, wlanInfo: WlanInfo,
         securityReady: Boolean, wlanReady: Boolean): WifiEditorPresentation {
         val serverSecurity = WifiSecurityDraft.from(securityInfo)
         val serverWlan = WifiWlanDraft.from(wlanInfo)
-        val nextSecurity = if (security == securityBaseline) serverSecurity else security
-        val nextWlan = if (wlan == wlanBaseline) serverWlan else wlan
+        val nextSecurity = if (!securityChanged) serverSecurity else security
+        // The two WLAN sections share one response, but save and undo independently.
+        val advanced = if (advancedChanged && !wlan.sameAdvancedAs(serverWlan)) wlan else serverWlan
+        val nextWlan = advanced.withTimer(if (timerChanged) wlan else serverWlan)
         return copy(
             security = nextSecurity, wlan = nextWlan,
             securityBaseline = serverSecurity, wlanBaseline = serverWlan,

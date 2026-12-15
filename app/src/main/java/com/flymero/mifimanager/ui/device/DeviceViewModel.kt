@@ -40,6 +40,8 @@ data class DeviceState(
     val apnReady: Boolean = false,
     val simReady: Boolean = false,
     val macFiltersReady: Boolean = false,
+    val checkingDhcp: Boolean = false,
+    val checkingMacFilters: Boolean = false,
     val readError: String? = null,
     val operationInProgress: Boolean = false,
     val operationPhase: OperationPhase = OperationPhase.Idle,
@@ -48,6 +50,8 @@ data class DeviceState(
     val operationBlocksPage: Boolean = false
 ) {
     val isReconnecting get() = operationInProgress && operationAffectsConnection
+    val canEditDhcp get() = dhcpReady && !checkingDhcp
+    val canEditMacFilters get() = macFiltersReady && !checkingMacFilters
 }
 
 @HiltViewModel
@@ -78,11 +82,11 @@ class DeviceViewModel @Inject constructor(
             var current = _state.value
             if (all || "getHomepageInfo" in failed) current = current.copy(homepageInfo = HomepageInfo())
             if (all || "getWanInfo" in failed) current = current.copy(wanInfo = WanInfo(), wanReady = false)
-            if (all || "getDhcpInfo" in failed) current = current.copy(dhcpInfo = DhcpInfo(), dhcpReady = false)
+            if (all || "getDhcpInfo" in failed) current = current.copy(dhcpInfo = DhcpInfo(), dhcpReady = false, checkingDhcp = false)
             if (all || "getApnProfileInfo" in failed) current = current.copy(apnInfo = ApnProfileInfo(), apnReady = false)
             if (all || "getSimInfo" in failed) current = current.copy(simInfo = SimInfo(), simReady = false)
             if (all || "getFirmwareInfo" in failed) current = current.copy(firmwareInfo = FirmwareInfo())
-            if (all || "getWlanMacFiltersInfo" in failed) current = current.copy(macFiltersInfo = WlanMacFiltersInfo(), macFiltersReady = false)
+            if (all || "getWlanMacFiltersInfo" in failed) current = current.copy(macFiltersInfo = WlanMacFiltersInfo(), macFiltersReady = false, checkingMacFilters = false)
             if (all) {
                 stateDataVersion = repository.localDataVersion
                 current = current.copy(routerReachable = false, isLoading = false)
@@ -117,8 +121,12 @@ class DeviceViewModel @Inject constructor(
         polling?.cancel()
         if (surface == "SIM") _state.value = _state.value.copy(simReady = false)
         if (surface == "NETWORK") _state.value = _state.value.copy(wanReady = false)
-        if (surface in listOf("DNS", "STATIC_IP", "DHCP")) _state.value = _state.value.copy(dhcpReady = false)
-        if (surface == "BLACKLIST") _state.value = _state.value.copy(macFiltersReady = false)
+        // Keep the last confirmed values visible while the sheet checks its stricter cache age.
+        // Only the affected editor waits for the first cache delivery or router response.
+        val dhcpSheet = surface in listOf("DNS", "STATIC_IP", "DHCP")
+        val blacklistSheet = surface == "BLACKLIST"
+        if (dhcpSheet) _state.value = _state.value.copy(checkingDhcp = true)
+        if (blacklistSheet) _state.value = _state.value.copy(checkingMacFilters = true)
         polling = viewModelScope.launch {
             if (surface in listOf("page", "SIM")) launch {
                 repository.observeRead<HomepageInfo>("getHomepageInfo", if (surface == "page") 15_000 else null,
@@ -141,11 +149,12 @@ class DeviceViewModel @Inject constructor(
                     _state.value = _state.value.copy(wanInfo = result.getOrDefault(WanInfo()), wanReady = result.isSuccess)
                 }
             }
-            if (surface in listOf("page", "DHCP", "DNS", "STATIC_IP")) launch {
+            if (surface == "page" || dhcpSheet) launch {
                 repository.observeRead<DhcpInfo>("getDhcpInfo", null,
                     if (surface == "page") 60_000 else 5_000).collect { result ->
                     recordRead("DHCP", result.isSuccess)
-                    _state.value = _state.value.copy(dhcpInfo = result.getOrDefault(DhcpInfo()), dhcpReady = result.isSuccess)
+                    _state.value = _state.value.copy(dhcpInfo = result.getOrDefault(DhcpInfo()),
+                        dhcpReady = result.isSuccess, checkingDhcp = false)
                 }
             }
             if (surface in listOf("page", "APN")) launch {
@@ -162,11 +171,12 @@ class DeviceViewModel @Inject constructor(
                     _state.value = _state.value.copy(firmwareInfo = result.getOrDefault(FirmwareInfo()))
                 }
             }
-            if (surface in listOf("page", "BLACKLIST")) launch {
+            if (surface == "page" || blacklistSheet) launch {
                 repository.observeRead<WlanMacFiltersInfo>("getWlanMacFiltersInfo", if (surface == "page") null else 15_000,
                     if (surface == "page") 60_000 else 5_000).collect { result ->
                     recordRead("MAC 过滤", result.isSuccess)
-                    _state.value = _state.value.copy(macFiltersInfo = result.getOrDefault(WlanMacFiltersInfo()), macFiltersReady = result.isSuccess)
+                    _state.value = _state.value.copy(macFiltersInfo = result.getOrDefault(WlanMacFiltersInfo()),
+                        macFiltersReady = result.isSuccess, checkingMacFilters = false)
                 }
             }
         }
@@ -225,6 +235,7 @@ class DeviceViewModel @Inject constructor(
             macFiltersInfo = mac.getOrDefault(WlanMacFiltersInfo()),
             wanReady = wan.isSuccess, dhcpReady = dhcp.isSuccess, apnReady = apn.isSuccess,
             simReady = sim.isSuccess, macFiltersReady = mac.isSuccess,
+            checkingDhcp = false, checkingMacFilters = false,
             routerReachable = reachable, hasLoadedRouter = old.hasLoadedRouter || reachable,
             operationMessage = old.operationMessage,
             operationAffectsConnection = old.operationInProgress && old.operationAffectsConnection,
@@ -236,7 +247,8 @@ class DeviceViewModel @Inject constructor(
 
     private fun saveSnapshot(value: DeviceState = _state.value.copy(actionResult = null)) {
         if (stateDataVersion == repository.localDataVersion) {
-            repository.saveSnapshot("settings", value.copy(isLoggingOut = false), dataGeneration)
+            repository.saveSnapshot("settings", value.copy(isLoggingOut = false,
+                checkingDhcp = false, checkingMacFilters = false), dataGeneration)
         }
     }
 
@@ -399,7 +411,7 @@ class DeviceViewModel @Inject constructor(
 
     fun saveDns(enable: Boolean, dns1: String, dns2: String) {
         RouterValidation.dnsError(enable, dns1, dns2)?.let { message(it); return }
-        perform("保存 DNS", _state.value.dhcpReady, write = {
+        perform("保存 DNS", _state.value.canEditDhcp, write = {
             repository.setLan(linkedMapOf("dns_enable" to if (enable) "1" else "0", "dns1" to dns1.trim(), "dns2" to dns2.trim()))
         }, verify = { confirmDhcp { (it.dnsEnable == "1") == enable && (!enable || (it.dns1 == dns1.trim() && it.dns2 == dns2.trim())) } })
     }
@@ -407,14 +419,14 @@ class DeviceViewModel @Inject constructor(
     fun addStaticIp(mac: String, ip: String) {
         RouterValidation.staticIpError(_state.value.dhcpInfo, mac, ip)?.let { message(it); return }
         val normalizedMac = RouterValidation.normalizeMac(mac)
-        perform("添加静态 IP", _state.value.dhcpReady, write = {
+        perform("添加静态 IP", _state.value.canEditDhcp, write = {
             repository.setLan(mapOf("Fixed_IP_list" to listOf(mapOf("index" to 1, "mac" to normalizedMac, "ip" to ip.trim()))))
         }, verify = { confirmDhcp { info -> info.fixedIpList.any { RouterValidation.normalizeMac(it.mac) == normalizedMac && it.ip == ip.trim() } } })
     }
 
     fun deleteStaticIp(mac: String) {
         if (_state.value.dhcpInfo.fixedIpList.none { it.mac.equals(mac, true) }) { message("未找到此绑定，请刷新"); return }
-        perform("删除静态 IP", _state.value.dhcpReady, write = {
+        perform("删除静态 IP", _state.value.canEditDhcp, write = {
             repository.setLan(mapOf("Fixed_IP_list" to listOf(mapOf("delete" to 1, "mac" to mac))))
         }, verify = { confirmDhcp { info -> info.fixedIpList.none { it.mac.equals(mac, true) } } })
     }
@@ -425,7 +437,7 @@ class DeviceViewModel @Inject constructor(
         read.getOrNull()?.let(predicate) == true
     }
 
-    private fun canEditBlacklist(): Boolean = _state.value.macFiltersReady && _state.value.macFiltersInfo.isBlacklistMode()
+    private fun canEditBlacklist(): Boolean = _state.value.canEditMacFilters && _state.value.macFiltersInfo.isBlacklistMode()
 
     fun setMacBlacklistEnabled(enabled: Boolean) {
         val current = _state.value.macFiltersInfo

@@ -27,6 +27,7 @@ data class WifiState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val isSaving: Boolean = false,
+    val savingAction: WifiAction? = null,
     val wlanReady: Boolean = false,
     val securityReady: Boolean = false,
     val wpsReady: Boolean = false,
@@ -39,7 +40,7 @@ data class WifiState(
     val canCancelWps get() = wlanReady && securityReady && wpsInfo.isMatching() && !isSaving && !isRefreshing
 }
 
-private enum class WifiAction(val owner: String, val label: String, val successMessage: String) {
+enum class WifiAction(val owner: String, val label: String, val successMessage: String) {
     Enable("wifi-enable", "开启 WiFi", "WiFi已开启"),
     Disable("wifi-disable", "关闭 WiFi", "WiFi已关闭"),
     Security("wifi-security", "保存 WiFi设置", "WiFi设置已保存"),
@@ -98,6 +99,9 @@ class WifiViewModel @Inject constructor(private val repository: MiFiRepository) 
                 if (result != null) displayedResultToken = result.token
                 _state.value = (restored ?: _state.value).copy(
                     isSaving = operation.phase == OperationPhase.Pending,
+                    savingAction = WifiAction.entries.firstOrNull {
+                        operation.phase == OperationPhase.Pending && it.owner == operation.owner
+                    },
                     saveResult = _state.value.saveResult ?: result?.message
                 )
                 if (finished) {
@@ -256,7 +260,7 @@ class WifiViewModel @Inject constructor(private val repository: MiFiRepository) 
         wpsPollJob?.cancel()
         displayedResultToken = null
         repository.saveSnapshot("wifi-feedback", WifiOperationFeedback(token, action.owner), dataGeneration)
-        _state.value = _state.value.copy(isSaving = true, saveResult = null)
+        _state.value = _state.value.copy(isSaving = true, savingAction = action, saveResult = null)
         var accepted = false
         var submitted = false
         var failure: String? = null
@@ -301,7 +305,7 @@ class WifiViewModel @Inject constructor(private val repository: MiFiRepository) 
                         repository.saveSnapshot("wps-deadline", 0L, dataGeneration)
                     }
                     // The shared-operation collector is the only publisher, including after page recreation.
-                    _state.value = _state.value.copy(isSaving = false)
+                    _state.value = _state.value.copy(isSaving = false, savingAction = null)
                     saveSnapshot()
                 }
             })

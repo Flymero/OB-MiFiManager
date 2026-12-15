@@ -1,5 +1,7 @@
 package com.flymero.mifimanager.ui.theme
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 val PrimaryLight = Color(0xFF2F5DA8)
@@ -32,25 +34,24 @@ val TextPrimaryDark = Color(0xFFF3F4F6)
 val TextSecondaryDark = Color(0xFFB4BCCB)
 val TextTertiaryDark = Color(0xFF8A94A6)
 
-val Success = Color(0xFF1E8E3E)
+val Success @Composable get() = if (LocalIsDarkTheme.current) Color(0xFF87DBAB) else Color(0xFF11633D)
 val SuccessContainer = Color(0xFFE6F4EA)
 val SuccessContainerDark = Color(0xFF0F2E1A)
-val Warning = Color(0xFFF29900)
+val Warning @Composable get() = if (LocalIsDarkTheme.current) Color(0xFFFFD075) else Color(0xFF774900)
 val WarningContainer = Color(0xFFFFF4E1)
 val WarningContainerDark = Color(0xFF2E2008)
 val ErrorLight = Color(0xFFD93025)
 val ErrorContainerLight = Color(0xFFFDECEA)
 val ErrorContainerDark = Color(0xFF3D1410)
 
-val SignalExcellent = Success
-val SignalGood = Color(0xFF49A35F)
-val SignalFair = Warning
-val SignalPoor = Color(0xFFE67E22)
-val SignalBad = ErrorLight
+val SignalExcellent @Composable get() = Success
+val SignalGood @Composable get() = if (LocalIsDarkTheme.current) Color(0xFFB0D78B) else Color(0xFF416522)
+val SignalFair @Composable get() = Warning
+val SignalPoor @Composable get() = if (LocalIsDarkTheme.current) Color(0xFFFFB783) else Color(0xFF8B4000)
+val SignalBad @Composable get() = MaterialTheme.colorScheme.error
 
-val BatteryFull = Success
-val BatteryMedium = Warning
-val BatteryLow = ErrorLight
+val BatteryMedium @Composable get() = Warning
+val BatteryLow @Composable get() = MaterialTheme.colorScheme.error
 
 val SpeedUpload = PrimaryLight
-val SpeedDownload = Success
+val SpeedDownload @Composable get() = Success

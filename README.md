@@ -4,7 +4,7 @@
 
 An Android management app for LTE portable WiFi hotspots, providing a native Material 3 Expressive interface for the router at `192.168.1.1`.
 
-**Current release: [v2.6.0](https://github.com/Flymero/OB-MiFiManager/releases/tag/v2.6.0)** · **Android 8.0+** · **[MIT License](LICENSE)**
+**Current release: [v2.6.5](https://github.com/Flymero/OB-MiFiManager/releases/tag/v2.6.5)** · **Android 8.0+** · **[MIT License](LICENSE)**
 
 ## Download and Get Started
 

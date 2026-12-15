@@ -12,6 +12,61 @@ class WifiDraftPresentationTest {
     private val wlan = WlanInfo(wlanEnable = "0", apIsolate = "0", wifiSleepTime = "0", bandwidthAcs = "1", channel = "6", bandwidth = "0", maxClients = "10")
     private fun loaded() = WifiEditorPresentation.from(security, wlan, true, true)
 
+    @Test fun undoOnlyResetsTheChosenSection() {
+        val original = loaded()
+        val editing = original.withHiddenSsid(true).copy(wlan = original.wlan.copy(
+            maxClients = "4", autoOff = true, autoOffMinutes = "30"))
+        val undoAdvanced = editing.undoAdvanced()
+        assertFalse(undoAdvanced.advancedChanged)
+        assertEquals("10", undoAdvanced.wlan.maxClients)
+        assertTrue(undoAdvanced.timerChanged)
+        assertTrue(undoAdvanced.securityChanged)
+        val undoTimer = editing.undoTimer()
+        assertFalse(undoTimer.timerChanged)
+        assertTrue(undoTimer.advancedChanged)
+        assertEquals("4", undoTimer.wlan.maxClients)
+        assertTrue(undoTimer.securityChanged)
+    }
+
+    @Test fun timerAndAdvancedReadbacksKeepOtherEditsAndUndoUsesLatestValues() {
+        val original = loaded()
+        val editing = original.copy(wlan = original.wlan.copy(maxClients = "4", autoOff = true, autoOffMinutes = "30"))
+        val confirmed = editing.sync(security, wlan.copy(wifiSleepTime = "30", maxClients = "8"), true, true)
+        assertTrue(confirmed.advancedChanged)
+        assertFalse(confirmed.timerChanged)
+        assertEquals("4", confirmed.wlan.maxClients)
+        val undone = confirmed.undoAdvanced()
+        assertFalse(undone.hasUnsavedChanges())
+        assertEquals("8", undone.wlan.maxClients)
+        assertEquals("30", undone.wlan.autoOffMinutes)
+        val advancedOnly = editing.sync(security, wlan.copy(maxClients = "4"), true, true)
+        assertTrue(advancedOnly.timerChanged)
+        assertFalse(advancedOnly.advancedChanged)
+        assertEquals("30", advancedOnly.wlan.autoOffMinutes)
+    }
+
+    @Test fun hiddenControlsDoNotEnableSaveOrPromptWhenLeaving() {
+        val initial = loaded()
+        val reverted = initial.copy(wlan = initial.wlan.copy(channel = "11", bandwidth = "2", autoOffMinutes = "45"))
+        assertFalse(reverted.hasUnsavedChanges())
+        val refreshed = reverted.sync(security, wlan.copy(channel = "3"), true, true)
+        assertFalse(refreshed.hasUnsavedChanges())
+        assertEquals("3", refreshed.wlan.channel)
+    }
+
+    @Test fun submittedSectionDoesNotPromptButOtherDraftsStillDo() {
+        val securityEdit = loaded().withHiddenSsid(true)
+        val advancedEdit = loaded().copy(wlan = loaded().wlan.copy(maxClients = "4"))
+        val timerEdit = loaded().copy(wlan = loaded().wlan.copy(autoOff = true, autoOffMinutes = "30"))
+        assertFalse(securityEdit.hasUnsavedChanges(WifiAction.Security))
+        assertFalse(advancedEdit.hasUnsavedChanges(WifiAction.Advanced))
+        assertFalse(timerEdit.hasUnsavedChanges(WifiAction.AutoOff))
+        assertTrue(securityEdit.hasUnsavedChanges(WifiAction.Disable))
+        assertTrue(advancedEdit.withHiddenSsid(true).hasUnsavedChanges(WifiAction.Advanced))
+        assertTrue(timerEdit.withHiddenSsid(true).hasUnsavedChanges(WifiAction.Security))
+        assertTrue(securityEdit.hasUnsavedChanges())
+    }
+
     @Test fun firstFrameContainsLoadedValuesRatherThanEmptyDefaults() {
         val editor = loaded()
         assertEquals("MiFi", editor.security.ssid)

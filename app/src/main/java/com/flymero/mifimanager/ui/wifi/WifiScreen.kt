@@ -1,5 +1,12 @@
 package com.flymero.mifimanager.ui.wifi
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.FlowRow
+import com.flymero.mifimanager.ui.components.ThemeModeButton
+import com.flymero.mifimanager.ui.components.SettingsSummaryRow
 import com.flymero.mifimanager.ui.theme.SheetSystemBarsEffect
 import com.flymero.mifimanager.ui.components.ExpressiveRefreshBox
 import com.flymero.mifimanager.ui.components.PageActivityEffect
@@ -11,7 +18,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,7 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WifiOff
@@ -43,9 +48,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -84,7 +87,12 @@ import com.flymero.mifimanager.ui.theme.mifiFastSpatialSpec
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
+fun WifiScreen(
+    leaveRequested: Boolean,
+    onLeaveResult: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    viewModel: WifiViewModel = hiltViewModel()
+) {
     val state by viewModel.state.collectAsState()
     PageActivityEffect(onActive = viewModel::setActive)
     val appToast = LocalAppToast.current
@@ -96,6 +104,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
         }
     }
     if (state.isLoading) {
+        LaunchedEffect(leaveRequested) { if (leaveRequested) onLeaveResult(true) }
         Column(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.Center,
@@ -128,12 +137,41 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
     val selectedChannel = editor.wlan.channel
     val selectedBandwidth = editor.wlan.bandwidth
     val maxClients = editor.wlan.maxClients
-    var passwordVisible by remember { mutableStateOf(false) }
+    var passwordVisible by remember(editor.securityReadRevision) { mutableStateOf(false) }
 
     var wpsPin by remember { mutableStateOf("") }
     var showSecurityModeSheet by remember { mutableStateOf(false) }
     var pendingConfirmation by remember { mutableStateOf<WifiToggleIntent?>(null) }
     val focusManager = LocalFocusManager.current
+    var backRequested by remember { mutableStateOf(false) }
+    val hasUnsavedChanges = editor.hasUnsavedChanges(state.savingAction)
+    BackHandler(enabled = hasUnsavedChanges && !showSecurityModeSheet && pendingConfirmation == null) {
+        backRequested = true
+    }
+    if (leaveRequested || backRequested) {
+        // A readback while the dialog is visible must not resolve it for the user.
+        val confirmDiscard = remember { hasUnsavedChanges }
+        if (confirmDiscard) {
+            MiFiConfirmationDialog(
+                title = "放弃未保存的修改？",
+                explanation = "离开后，尚未保存的 WiFi 设置将丢失。",
+                confirmLabel = "放弃修改",
+                icon = Icons.AutoMirrored.Rounded.Undo,
+                canConfirm = true
+            ) { discard ->
+                val fromBack = backRequested
+                backRequested = false
+                if (fromBack) {
+                    if (discard) onBack()
+                } else onLeaveResult(discard)
+            }
+        } else LaunchedEffect(leaveRequested, backRequested) {
+            if (backRequested) {
+                backRequested = false
+                onBack()
+            } else onLeaveResult(true)
+        }
+    }
 
     fun applyToggle(intent: WifiToggleIntent) {
         when (intent.control) {
@@ -167,7 +205,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
         }
     }
 
-    val securityModes = securityModeOptions()
+    val securityModes = securityModeOptions().filter { RouterValidation.supportsWifiMode(state.securityInfo, it.value) }
     val autoOffError = if (state.wlanReady) autoOffMinutesError(autoOffEnabled, autoOffMinutes) else null
     val clientsError = if (state.wlanReady) RouterValidation.maxClientsError(state.wlanInfo, maxClients) else null
     val securityError = if (state.securityReady) RouterValidation.wifiSecurityError(state.securityInfo, ssid, password, selectedMode) else null
@@ -178,14 +216,13 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = "WiFi 管理",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.SemiBold
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("WiFi 管理", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                ThemeModeButton()
+            }
 
             SectionCard {
                 Row(
@@ -193,14 +230,20 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(if (state.wlanInfo.wlanEnable == "1") Icons.Default.Wifi else Icons.Default.WifiOff,
+                        null, tint = MaterialTheme.colorScheme.primary)
+                    Column(Modifier.weight(1f).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "WiFi 开关",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = if (state.wlanReady) "切换后立即保存，关闭会断开 WiFi" else "--",
+                            text = when {
+                                !state.wlanReady -> "--"
+                                state.wlanInfo.wlanEnable == "1" -> "已开启 · 切换后立即生效"
+                                else -> "已关闭 · 切换后立即生效"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -212,7 +255,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                             onCheckedChange = { target ->
                                 requestToggle(WifiToggleIntent(WifiToggleControl.WifiPower, target))
                             },
-                            loading = state.isSaving,
+                            loading = state.savingAction == WifiAction.Enable || state.savingAction == WifiAction.Disable,
                             enabled = state.canEditWlan
                         )
                     }
@@ -227,41 +270,42 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                             value = ssid,
                             onValueChange = { editor = editor.copy(security = editor.security.copy(ssid = it)) },
                             enabled = state.canEditSecurity,
-                            label = { Text("SSID（网络名称）") },
+                            label = { Text("网络名称（SSID）") },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             shape = MaterialTheme.shapes.large
                         )
-                        OutlinedTextField(
-                            value = password,
-                            onValueChange = { editor = editor.copy(security = editor.security.copy(password = it)) },
-                            enabled = state.canEditSecurity,
-                            label = { Text("密码") },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            shape = MaterialTheme.shapes.large,
-                            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Password,
-                                autoCorrectEnabled = false
-                            ),
-                            trailingIcon = {
-                                IconButton(shapes = IconButtonDefaults.shapes(), onClick = { passwordVisible = !passwordVisible }) {
-                                    Icon(
-                                        if (passwordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                        contentDescription = if (passwordVisible) "隐藏密码" else "显示密码"
-                                    )
-                                }
-                            }
-                        )
-                        OutlinedButton(
-                            contentPadding = ButtonDefaults.ContentPadding,
-                            onClick = { showSecurityModeSheet = true },
-                            enabled = state.canEditSecurity,
-                            modifier = Modifier.fillMaxWidth(),
-                            shapes = ButtonDefaults.shapes(shape = MaterialTheme.shapes.large)
+                        AnimatedVisibility(
+                            visible = selectedMode != "None",
+                            enter = fadeIn(mifiFastEffectsSpec()) + expandVertically(mifiFastSpatialSpec()),
+                            exit = fadeOut(mifiFastEffectsSpec()) + shrinkVertically(mifiFastSpatialSpec())
                         ) {
-                            Text("加密方式：${securityModeLabel(selectedMode)}")
+                            OutlinedTextField(
+                                value = password,
+                                onValueChange = { editor = editor.copy(security = editor.security.copy(password = it)) },
+                                enabled = state.canEditSecurity,
+                                label = { Text("密码") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                shape = MaterialTheme.shapes.large,
+                                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    autoCorrectEnabled = false
+                                ),
+                                trailingIcon = {
+                                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = { passwordVisible = !passwordVisible }) {
+                                        Icon(
+                                            if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = if (passwordVisible) "隐藏密码" else "显示密码"
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                        SettingsSummaryRow("加密方式", securityModeLabel(selectedMode), state.canEditSecurity && securityModes.isNotEmpty()) {
+                            focusManager.clearFocus()
+                            showSecurityModeSheet = true
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -283,40 +327,20 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                             )
                         }
 
-                        Surface(
-                            shape = MaterialTheme.shapes.large,
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    Icons.Default.Info,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = securityError ?: "修改后点击保存设置",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                        if (securityError != null) {
+                            Text(securityError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         }
-
-                        Button(
-                            contentPadding = ButtonDefaults.ContentPadding,
-                            onClick = { viewModel.saveSecurity(ssid, password, selectedMode, ssidBroadcast) },
-                            enabled = state.canEditSecurity && securityError == null,
-                            modifier = Modifier.align(Alignment.End),
-                            shapes = ButtonDefaults.shapes(shape = CircleShape)
-                        ) {
-                            MiFiActionContent(loading = state.isSaving) { Text("保存设置") }
-                        }
+                        SaveRow("保存设置", editor.securityChanged, state.canEditSecurity, securityError == null,
+                            saving = state.savingAction == WifiAction.Security,
+                            onUndo = {
+                                editor = editor.copy(security = editor.securityBaseline)
+                                passwordVisible = false
+                            },
+                            onSave = {
+                                editor = editor.copy(security = editor.security.copy(ssid = ssid.trim()))
+                                passwordVisible = false
+                                viewModel.saveSecurity(ssid, password, selectedMode, ssidBroadcast)
+                            })
                     }
                 }
             }
@@ -395,9 +419,10 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                         )
                         MiFiSwitch(label = "AP 隔离", checked = state.wlanReady && apIsolate, onCheckedChange = { editor = editor.copy(wlan = editor.wlan.copy(apIsolate = it)) }, enabled = state.canEditWlan)
                     }
-                    Button(
-                        contentPadding = ButtonDefaults.ContentPadding,
-                        onClick = {
+                    SaveRow("保存高级设置", editor.advancedChanged, state.canEditWlan, clientsError == null,
+                        saving = state.savingAction == WifiAction.Advanced,
+                        onUndo = { editor = editor.undoAdvanced() },
+                        onSave = {
                             viewModel.saveWlanSettings(
                                 apIsolate = apIsolate,
                                 bandwidthAcs = autoChannel,
@@ -405,13 +430,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                                 bandwidth = selectedBandwidth,
                                 maxClients = maxClients
                             )
-                        },
-                        enabled = state.canEditWlan && clientsError == null,
-                        modifier = Modifier.align(Alignment.End),
-                        shapes = ButtonDefaults.shapes(shape = CircleShape)
-                    ) {
-                        MiFiActionContent(loading = state.isSaving) { Text("保存高级设置") }
-                    }
+                        })
                 }
             }
 
@@ -467,22 +486,17 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
                             )
                         }
                     }
-                    Button(
-                        contentPadding = ButtonDefaults.ContentPadding,
-                        onClick = { viewModel.saveWifiAutoOff(autoOffEnabled, autoOffMinutes) },
-                        enabled = state.canEditWlan && autoOffError == null,
-                        modifier = Modifier.align(Alignment.End),
-                        shapes = ButtonDefaults.shapes(shape = CircleShape)
-                    ) {
-                        MiFiActionContent(loading = state.isSaving) { Text("保存定时设置") }
-                    }
+                    SaveRow("保存定时设置", editor.timerChanged, state.canEditWlan, autoOffError == null,
+                        saving = state.savingAction == WifiAction.AutoOff,
+                        onUndo = { editor = editor.undoTimer() },
+                        onSave = { viewModel.saveWifiAutoOff(autoOffEnabled, autoOffMinutes) })
                 }
             }
 
             WpsCard(
                 wpsInfo = state.wpsInfo,
                 wpsPin = wpsPin,
-                isSaving = state.isSaving,
+                isSaving = state.savingAction == WifiAction.StartWps || state.savingAction == WifiAction.CancelWps,
                 canStart = state.canUseWps && state.wlanInfo.wlanEnable == "1",
                 canCancel = state.canCancelWps,
                 onPinChange = { wpsPin = it },
@@ -532,6 +546,7 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -610,6 +625,25 @@ fun WifiScreen(viewModel: WifiViewModel = hiltViewModel()) {
     }
 }
 
+@Composable
+private fun SaveRow(
+    label: String, changed: Boolean, editable: Boolean, valid: Boolean, saving: Boolean,
+    onUndo: () -> Unit, onSave: () -> Unit
+) {
+    val focus = LocalFocusManager.current
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+        AnimatedVisibility(visible = changed, enter = fadeIn(mifiFastEffectsSpec()), exit = fadeOut(mifiFastEffectsSpec())) {
+            TextButton(onClick = { focus.clearFocus(); onUndo() }, enabled = editable, shapes = ButtonDefaults.shapes()) {
+                Icon(Icons.AutoMirrored.Rounded.Undo, null, Modifier.size(18.dp))
+                Text(" 撤销")
+            }
+        }
+        Button(onClick = { focus.clearFocus(); onSave() }, enabled = changed && editable && valid, shapes = ButtonDefaults.shapes()) {
+            MiFiActionContent(loading = saving) { Text(label) }
+        }
+    }
+}
+
 private data class SecurityModeOption(
     val value: String,
     val label: String,
@@ -626,7 +660,7 @@ private fun securityModeOptions(): List<SecurityModeOption> = listOf(
 )
 
 private fun securityModeLabel(value: String): String =
-    securityModeOptions().firstOrNull { it.value == value }?.label ?: value.ifBlank { "--" }
+    if (value == "None") "开放" else securityModeOptions().firstOrNull { it.value == value }?.label ?: value.ifBlank { "--" }
 
 @Composable
 private fun WpsCard(

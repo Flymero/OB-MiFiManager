@@ -11,10 +11,8 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -26,13 +24,15 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -64,7 +64,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SignalCellularAlt
@@ -73,7 +73,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Button
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.IconButtonDefaults
@@ -91,6 +90,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -116,8 +117,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -139,7 +139,7 @@ import com.flymero.mifimanager.ui.components.SectionDivider
 import com.flymero.mifimanager.ui.components.cardPressFeedback
 import com.flymero.mifimanager.ui.theme.BatteryLow
 import com.flymero.mifimanager.ui.theme.BatteryMedium
-import com.flymero.mifimanager.ui.theme.ErrorLight
+import com.flymero.mifimanager.ui.components.ThemeModeButton
 import com.flymero.mifimanager.ui.theme.SignalBad
 import com.flymero.mifimanager.ui.theme.SignalExcellent
 import com.flymero.mifimanager.ui.theme.SignalFair
@@ -166,6 +166,7 @@ private data class DashboardDragOverlay(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
+    onOpenDevices: () -> Unit,
     viewModel: DashboardViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsState()
@@ -223,16 +224,9 @@ fun DashboardScreen(
     }
     val connectionColor = when (connectionStatus) {
         DashboardConnectionStatus.Connected -> Success
-        DashboardConnectionStatus.Disconnected, DashboardConnectionStatus.Unreachable, DashboardConnectionStatus.Unstable -> ErrorLight
+        DashboardConnectionStatus.Disconnected, DashboardConnectionStatus.Unreachable, DashboardConnectionStatus.Unstable -> MaterialTheme.colorScheme.error
         else -> Warning
     }
-    val animatedConnectionColor by animateColorAsState(
-        targetValue = connectionColor,
-        animationSpec = mifiFastEffectsSpec(),
-        label = "connection-dot-color"
-    )
-    val animatedBattery by animateIntAsState(batteryPercent, tween(500), label = "battery")
-    val animatedSignal by animateIntAsState(signalQuality, tween(400), label = "signal")
     val carrierName = formatCarrierName(homepage.networkName).ifEmpty { "--" }
     val carrierLogo = carrierLogoRes(homepage.networkName)
     val dashboardCardContent: @Composable (DashboardCardType) -> Unit = { card ->
@@ -248,10 +242,7 @@ fun DashboardScreen(
             signalColor = signalColor,
             batteryPercent = batteryPercent,
             batteryColor = batteryColor,
-            animatedBattery = animatedBattery,
-            animatedSignal = animatedSignal,
-            carrierName = carrierName,
-            carrierLogo = carrierLogo,
+            onOpenDevices = onOpenDevices,
             bandSummary = state.bandSummary,
             localUptimeSeconds = state.localUptimeSeconds,
             cellularConnecting = state.cellularConnecting,
@@ -287,8 +278,8 @@ fun DashboardScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(dashboardScrollState)
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -299,23 +290,17 @@ fun DashboardScreen(
                         Text(
                             text = homepage.decodedSsid().ifEmpty { homepage.deviceName.ifEmpty { "MiFi" } },
                             style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "$carrierName · ${status.networkType()}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .background(animatedConnectionColor, CircleShape)
-                                    .semantics { contentDescription = "连接状态：$connectionDescription" }
-                            )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                carrierLogo?.let { Image(painterResource(it), null, Modifier.size(18.dp)) }
+                                Text("$carrierName · ${status.networkType()}", style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(connectionDescription, color = connectionColor, style = MaterialTheme.typography.labelLarge)
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -337,6 +322,7 @@ fun DashboardScreen(
                                 contentDescription = if (isEditingCards) "完成编辑" else "编辑首页卡片"
                             )
                         }
+                        if (!isEditingCards) ThemeModeButton()
                     }
                 }
 
@@ -420,7 +406,7 @@ private fun PackageDetailBottomSheet(
     val plan = state.planInfo
     var showOrders by rememberSaveable { mutableStateOf(false) }
     PageActivityEffect(enabled = showOrders, onActive = viewModel::setOrdersVisible)
-    var displayCount by rememberSaveable { mutableStateOf(10) }
+    var displayCount by rememberSaveable { mutableIntStateOf(10) }
     val planDetailListState = rememberLazyListState()
     val orderListState = rememberLazyListState()
     val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
@@ -535,7 +521,7 @@ private fun DashboardCardsList(
     var draggedCard by remember { mutableStateOf<DashboardCardType?>(null) }
     var dragCenterY by remember { mutableStateOf<Float?>(null) }
     var dragPointerY by remember { mutableStateOf<Float?>(null) }
-    var dragGrabOffsetY by remember { mutableStateOf(0f) }
+    var dragGrabOffsetY by remember { mutableFloatStateOf(0f) }
     var draggedBounds by remember { mutableStateOf<Rect?>(null) }
     var dragBaseOrder by remember { mutableStateOf<List<DashboardCardType>>(emptyList()) }
     var dragBaseBounds by remember { mutableStateOf<Map<DashboardCardType, Rect>>(emptyMap()) }
@@ -922,10 +908,7 @@ private fun DashboardCardContent(
     signalColor: Color,
     batteryPercent: Int,
     batteryColor: Color,
-    animatedBattery: Int,
-    animatedSignal: Int,
-    carrierName: String,
-    carrierLogo: Int?,
+    onOpenDevices: () -> Unit,
     bandSummary: String,
     localUptimeSeconds: Long,
     cellularConnecting: Boolean,
@@ -944,10 +927,7 @@ private fun DashboardCardContent(
             signalColor = signalColor,
             batteryPercent = batteryPercent,
             batteryColor = batteryColor,
-            animatedBattery = animatedBattery,
-            animatedSignal = animatedSignal,
-            carrierName = carrierName,
-            carrierLogo = carrierLogo,
+            onOpenDevices = onOpenDevices,
             onOpenSignal = onOpenSignal
         )
         DashboardCardType.NetworkSpeed -> NetworkSpeedDashboardCard(
@@ -961,7 +941,7 @@ private fun DashboardCardContent(
             showPlanHint = showPlanHint,
             onOpenPlan = onOpenPlan
         )
-        DashboardCardType.TrafficStats -> TrafficStatsDashboardCard(editMode = editMode, stats = stats)
+        DashboardCardType.TrafficStats -> TrafficStatsDashboardCard(stats)
         DashboardCardType.NetworkConnection -> NetworkConnectionDashboardCard(
             editMode = editMode,
             homepage = homepage,
@@ -983,85 +963,48 @@ private fun DeviceStatusDashboardCard(
     signalColor: Color,
     batteryPercent: Int,
     batteryColor: Color,
-    animatedBattery: Int,
-    animatedSignal: Int,
-    carrierName: String,
-    carrierLogo: Int?,
+    onOpenDevices: () -> Unit,
     onOpenSignal: () -> Unit
 ) {
-    SectionCard(pressFeedbackEnabled = !editMode) {
-        CardTitle("设备状态")
-        val batteryIcon = when {
-            status.batteryCharging == "1" -> Icons.Default.BatteryChargingFull
-            batteryPercent <= 20 -> Icons.Default.BatteryAlert
-            else -> Icons.Default.BatteryFull
+    val colors = MaterialTheme.colorScheme
+    val batteryIcon = when {
+        status.batteryCharging == "1" -> Icons.Default.BatteryChargingFull
+        status.batteryPercent.isNotBlank() && batteryPercent <= 20 -> Icons.Default.BatteryAlert
+        else -> Icons.Default.BatteryFull
+    }
+    val batteryStatus = when {
+        status.batteryPercent.isBlank() -> ""
+        status.batteryCharging == "1" -> "充电中"
+        batteryPercent <= 20 -> "低电量"
+        else -> "状态正常"
+    }
+    SectionCard {
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Metric("信号强度", Icons.Default.SignalCellularAlt, signalText,
+                status.rssi.takeIf { it.isNotBlank() }?.let { "$it dBm" }.orEmpty(),
+                if (status.signalQuality.isBlank()) colors.onSurfaceVariant else signalColor,
+                if (editMode) null else onOpenSignal)
+            Metric("电量", batteryIcon,
+                if (status.batteryPercent.isBlank()) "--" else "$batteryPercent%", batteryStatus,
+                if (status.batteryPercent.isBlank()) colors.onSurfaceVariant else batteryColor)
         }
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                DashboardMetricCard(
-                    title = "信号强度",
-                    onClick = if (editMode) null else onOpenSignal,
-                    pressFeedbackEnabled = !editMode,
-                    primary = signalText,
-                    secondary = status.rssi.takeIf { it.isNotBlank() }?.let { "$it dBm" } ?: "--",
-                    footnote = if (status.signalQuality.isBlank()) "--" else "$animatedSignal 格",
-                    icon = Icons.Default.SignalCellularAlt,
-                    accentColor = signalColor,
-                    modifier = Modifier.weight(1f)
-                )
-                DashboardMetricCard(
-                    title = "电量",
-                    pressFeedbackEnabled = !editMode,
-                    primary = if (status.batteryPercent.isBlank()) "--" else "$animatedBattery%",
-                    secondary = if (status.batteryPercent.isBlank()) "--" else if (status.batteryCharging == "1") "充电中" else if (batteryPercent <= 20) "低电量" else "状态正常",
-                    icon = batteryIcon,
-                    accentColor = batteryColor,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                DashboardMetricCard(
-                    title = "运营商",
-                    pressFeedbackEnabled = !editMode,
-                    primary = carrierName,
-                    icon = if (carrierLogo == null) Icons.Default.Language else null,
-                    iconContent = carrierLogo?.let { logo ->
-                        {
-                            Image(
-                                painter = painterResource(logo),
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                DashboardMetricCard(
-                    title = "在线设备",
-                    pressFeedbackEnabled = !editMode,
-                    primary = status.wifiClientsNum.takeIf { it.isNotBlank() }?.let { "$it 台" } ?: "--",
-                    icon = Icons.Default.Devices,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                DashboardMetricCard(
-                    title = "下载速率",
-                    pressFeedbackEnabled = !editMode,
-                    primary = status.formattedSpeed(status.rxSpeed),
-                    icon = Icons.Default.ArrowDownward,
-                    accentColor = SpeedDownload,
-                    modifier = Modifier.weight(1f)
-                )
-                DashboardMetricCard(
-                    title = "上传速率",
-                    pressFeedbackEnabled = !editMode,
-                    primary = status.formattedSpeed(status.txSpeed),
-                    icon = Icons.Default.ArrowUpward,
-                    accentColor = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+        HorizontalDivider(color = colors.outlineVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            val download = status.formattedSpeed(status.rxSpeed)
+            val upload = status.formattedSpeed(status.txSpeed)
+            Metric("下载速率", Icons.Default.ArrowDownward, download.substringBefore(' '), download.substringAfter(' ', ""), colors.primary)
+            Metric("上传速率", Icons.Default.ArrowUpward, upload.substringBefore(' '), upload.substringAfter(' ', ""), colors.tertiary)
+        }
+        HorizontalDivider(color = colors.outlineVariant)
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .cardPressFeedback(MaterialTheme.shapes.medium, enabled = !editMode, onClick = onOpenDevices),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(Icons.Default.Devices, null, Modifier.size(22.dp), tint = colors.primary)
+            Text("在线设备", Modifier.weight(1f))
+            Text(status.wifiClientsNum.takeIf { it.isNotBlank() }?.let { "$it 台" } ?: "--", color = colors.onSurfaceVariant)
+            if (!editMode) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
         }
     }
 }
@@ -1261,110 +1204,55 @@ private fun PlanUsageDashboardCard(
         return
     }
 
+    val colors = MaterialTheme.colorScheme
     SectionCard(
         onClick = if (editMode) null else onOpenPlan,
-        pressFeedbackEnabled = !editMode
+        pressFeedbackEnabled = !editMode,
+        containerColor = colors.primaryContainer
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = plan.packageName,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = "到期时间：${plan.expiretime}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.DataUsage, null, Modifier.size(21.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("剩余流量", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             if (!editMode) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "查看详情",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Icon(
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
+                if (showPlanHint) Text("查看详情", style = MaterialTheme.typography.labelLarge)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
             }
         }
-        plan.usagePercent()?.let { percent ->
-            LinearProgressIndicator(
-                progress = { percent / 100f },
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.outlineVariant
+        val remaining = plan.remainFormatted()
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(remaining.substringBefore(' '), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+            Text(remaining.substringAfter(' ', ""), Modifier.padding(top = 11.dp), style = MaterialTheme.typography.titleLarge)
+        }
+        plan.usagePercent()?.let { used ->
+            LinearWavyProgressIndicator(
+                progress = { (100f - used) / 100f }, modifier = Modifier.fillMaxWidth(),
+                color = colors.onPrimaryContainer, trackColor = colors.onPrimaryContainer.copy(alpha = 0.18f),
+                amplitude = { 1f }, waveSpeed = 0.dp
             )
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "已用 ${plan.usedFormatted()}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = "剩余 ${plan.remainFormatted()} / ${plan.totalFormatted()}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("已用 ${plan.usedFormatted()}", style = MaterialTheme.typography.bodyMedium)
+            Text("共 ${plan.totalFormatted()}", style = MaterialTheme.typography.bodyMedium)
         }
-        if (showPlanHint && !editMode) {
-            Text(
-                text = "点击套餐卡查看详细用量",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
+        Text("${plan.expiretime.ifBlank { "--" }} 到期", style = MaterialTheme.typography.bodyMedium)
     }
 }
 
 @Composable
-private fun TrafficStatsDashboardCard(editMode: Boolean, stats: StatisticsInfo) {
-    SectionCard(pressFeedbackEnabled = !editMode) {
+private fun TrafficStatsDashboardCard(stats: StatisticsInfo) {
+    SectionCard {
         CardTitle("用量统计")
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                DashboardStatCard(
-                    title = "本次下载",
-                    pressFeedbackEnabled = !editMode,
-                    value = stats.formattedCurrentTraffic().first,
-                    modifier = Modifier.weight(1f)
-                )
-                DashboardStatCard(
-                    title = "本次上传",
-                    pressFeedbackEnabled = !editMode,
-                    value = stats.formattedCurrentTraffic().second,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                DashboardStatCard(
-                    title = "累计下载",
-                    pressFeedbackEnabled = !editMode,
-                    value = stats.formattedTotalTraffic().first,
-                    modifier = Modifier.weight(1f)
-                )
-                DashboardStatCard(
-                    title = "累计上传",
-                    pressFeedbackEnabled = !editMode,
-                    value = stats.formattedTotalTraffic().second,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+        val current = stats.formattedCurrentTraffic()
+        val total = stats.formattedTotalTraffic()
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Metric("本次下载", Icons.Default.ArrowDownward, current.first, "", MaterialTheme.colorScheme.primary)
+            Metric("本次上传", Icons.Default.ArrowUpward, current.second, "", MaterialTheme.colorScheme.tertiary)
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("累计下载 ${total.first}", style = MaterialTheme.typography.bodySmall)
+            Text("累计上传 ${total.second}", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -1474,88 +1362,30 @@ private fun AddDashboardCardsSheet(
 }
 
 @Composable
-private fun DashboardMetricCard(
-    title: String,
-    primary: String,
-    pressFeedbackEnabled: Boolean,
-    modifier: Modifier = Modifier,
-    secondary: String? = null,
-    footnote: String? = null,
-    accentColor: Color = MaterialTheme.colorScheme.onSurface,
-    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    iconContent: (@Composable () -> Unit)? = null,
+private fun RowScope.Metric(
+    label: String,
+    icon: ImageVector,
+    value: String,
+    supporting: String,
+    tint: Color,
     onClick: (() -> Unit)? = null
 ) {
-    Surface(
-        modifier = modifier
-            .height(122.dp)
-            .cardPressFeedback(shape = MaterialTheme.shapes.large, enabled = pressFeedbackEnabled, onClick = onClick),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceVariant
+    Column(
+        Modifier.weight(1f).cardPressFeedback(MaterialTheme.shapes.medium, enabled = onClick != null, onClick = onClick)
+            .padding(vertical = 3.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (icon != null || iconContent != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .background(accentColor.copy(alpha = 0.12f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (iconContent != null) {
-                            iconContent()
-                        } else if (icon != null) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = accentColor,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-                Text(
-                    text = if (onClick != null) "$title  ›" else title,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = primary,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = accentColor,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                secondary?.takeIf { it.isNotBlank() }?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            if (!footnote.isNullOrBlank()) {
-                Text(
-                    text = footnote,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                Spacer(modifier = Modifier.height(16.dp))
-            }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(icon, null, Modifier.size(18.dp), tint = tint)
+            Text(label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (onClick != null) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp))
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(value, color = tint, fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
+            if (supporting.isNotBlank()) Text(supporting, Modifier.padding(top = 5.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

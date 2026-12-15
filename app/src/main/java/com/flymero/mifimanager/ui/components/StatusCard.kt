@@ -1,8 +1,7 @@
 package com.flymero.mifimanager.ui.components
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -14,6 +13,9 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,6 +24,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.DevicesOther
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.FilledTonalIconButton
+import com.flymero.mifimanager.ui.theme.LocalThemeControl
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -47,14 +58,26 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
+import com.flymero.mifimanager.ui.theme.Success
 import com.flymero.mifimanager.ui.theme.mifiFastSpatialSpec
+
+@Composable
+fun ThemeModeButton() {
+    val theme = LocalThemeControl.current
+    FilledTonalIconButton(onClick = theme.toggleDarkMode, shapes = IconButtonDefaults.shapes()) {
+        Icon(
+            if (theme.isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+            if (theme.isDark) "切换至浅色" else "切换至深色"
+        )
+    }
+}
 
 @Composable
 fun SectionCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     pressFeedbackEnabled: Boolean = false,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     content: @Composable ColumnScope.() -> Unit
 ) {
     Card(
@@ -63,14 +86,13 @@ fun SectionCard(
         } else {
             modifier.pressable(onClick)
         },
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
         shape = MaterialTheme.shapes.extraLarge,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             content = content
         )
     }
@@ -187,6 +209,22 @@ fun SettingsActionRow(
 }
 
 @Composable
+internal fun SettingsSummaryRow(
+    label: String, value: String, enabled: Boolean, icon: ImageVector? = null, onClick: () -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .heightIn(min = 48.dp).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (icon != null) Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+        Text(value, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 fun InfoRow(label: String, value: String, modifier: Modifier = Modifier) {
     KeyValueRow(label = label, value = value, modifier = modifier)
 }
@@ -299,156 +337,77 @@ fun DeviceListItem(
     name: String,
     mac: String,
     ip: String,
-    statusText: String,
-    statusColor: Color,
+    online: Boolean,
+    isCurrentDevice: Boolean,
     isBlocked: Boolean,
-    menuItems: List<DeviceMenuItem>,
-    modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null,
-    extraInfo: String? = null
+    first: Boolean,
+    last: Boolean,
+    menuItems: List<DeviceMenuItem> = emptyList(),
+    onClick: (() -> Unit)? = null
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    val menuBusy = menuItems.any { it.loading }
-    LaunchedEffect(menuBusy) {
-        // A write keeps its menu visible through the existing readback confirmation.
-        if (!menuBusy) expanded = false
+    val colors = MaterialTheme.colorScheme
+    val radius = 24.dp
+    val shape = RoundedCornerShape(
+        topStart = if (first) radius else 0.dp, topEnd = if (first) radius else 0.dp,
+        bottomStart = if (last) radius else 0.dp, bottomEnd = if (last) radius else 0.dp
+    )
+    val title = deviceDisplayName(name, mac)
+    val icon = when {
+        isBlocked -> Icons.Rounded.Block
+        isCurrentDevice -> Icons.Rounded.Smartphone
+        title.startsWith("LAPTOP", true) || title.startsWith("DESKTOP", true) -> Icons.Rounded.Computer
+        else -> Icons.Rounded.DevicesOther
     }
-    val containerColor by animateColorAsState(
-        targetValue = if (isBlocked) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surface,
-        animationSpec = mifiFastEffectsSpec(),
-        label = "device-item-container"
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isBlocked) {
-            MaterialTheme.colorScheme.error.copy(alpha = 0.18f)
-        } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-        },
-        animationSpec = mifiFastEffectsSpec(),
-        label = "device-item-border"
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (isBlocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
-        animationSpec = mifiFastEffectsSpec(),
-        label = "device-item-content"
-    )
-    val supportingTextColor by animateColorAsState(
-        targetValue = if (isBlocked) MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = mifiFastEffectsSpec(),
-        label = "device-item-supporting-text"
-    )
-    val avatarColor by animateColorAsState(
-        targetValue = if (isBlocked) {
-            MaterialTheme.colorScheme.errorContainer
-        } else {
-            MaterialTheme.colorScheme.primaryContainer
-        },
-        animationSpec = mifiFastEffectsSpec(),
-        label = "device-item-avatar"
-    )
-    val avatarTextColor by animateColorAsState(
-        targetValue = if (isBlocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
-        animationSpec = mifiFastEffectsSpec(),
-        label = "device-item-avatar-text"
-    )
-    val animatedStatusColor by animateColorAsState(
-        targetValue = if (isBlocked) MaterialTheme.colorScheme.onErrorContainer else statusColor,
-        animationSpec = mifiFastEffectsSpec(),
-        label = "device-item-status"
-    )
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .pressable(onClick),
-        shape = MaterialTheme.shapes.large,
-        color = containerColor,
-        contentColor = contentColor,
-        border = BorderStroke(1.dp, borderColor)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .background(avatarColor, CircleShape),
-                contentAlignment = Alignment.Center
+    Surface(shape = shape, color = colors.surfaceContainer) {
+        Column {
+            if (!first) HorizontalDivider(Modifier.padding(start = 70.dp, end = 14.dp), color = colors.outlineVariant)
+            Row(
+                Modifier.fillMaxWidth().then(if (onClick == null) Modifier else Modifier.clickable(onClick = onClick))
+                    .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = name.take(1).uppercase(),
-                    color = avatarTextColor,
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.titleSmall
-                )
+                Surface(shape = CircleShape, color = when {
+                    isBlocked -> colors.errorContainer
+                    online -> colors.secondaryContainer
+                    else -> colors.surfaceContainerHighest
+                }) { Icon(icon, if (isBlocked) "已屏蔽" else null, Modifier.padding(11.dp).size(22.dp)) }
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val address = ip.takeIf { online && it.isNotBlank() && it != "NA" && it != "0.0.0.0" } ?: mac
+                    Text(address.ifBlank { "--" }, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                }
+                if (isCurrentDevice) Text("本机", color = Success, style = MaterialTheme.typography.labelLarge)
+                if (online) Icon(Icons.Rounded.Wifi, "在线", Modifier.size(18.dp), tint = Success)
+                if (menuItems.isNotEmpty()) DeviceActions(menuItems)
             }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = name,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (ip.isNotBlank() && ip != "NA") {
-                    Text(
-                        text = ip,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = supportingTextColor
-                    )
-                }
-                Text(
-                    text = mac,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = supportingTextColor
-                )
-                if (!extraInfo.isNullOrBlank()) {
-                    Text(
-                        text = extraInfo,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = supportingTextColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.labelMedium,
-                color = animatedStatusColor,
-                fontWeight = FontWeight.SemiBold
-            )
-            if (menuItems.isNotEmpty()) {
-                Box {
-                    IconButton(
-                        shapes = IconButtonDefaults.shapes(),
-                        onClick = { expanded = true },
-                        enabled = !menuBusy,
-                        colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                        )
-                    ) {
-                        MiFiActionContent(loading = menuBusy) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "更多")
-                        }
+        }
+    }
+}
+
+internal fun deviceDisplayName(name: String, mac: String): String = name.trim().takeUnless {
+    it.isBlank() || it.replace('-', ':').equals(mac.trim().replace('-', ':'), ignoreCase = true)
+} ?: "未命名设备"
+
+@Composable
+private fun DeviceActions(menuItems: List<DeviceMenuItem>) {
+    var expanded by remember { mutableStateOf(false) }
+    val busy = menuItems.any { it.loading }
+    LaunchedEffect(busy) { if (!busy) expanded = false }
+    Box {
+        IconButton(shapes = IconButtonDefaults.shapes(), onClick = { expanded = true }, enabled = !busy) {
+            MiFiActionContent(loading = busy) { Icon(Icons.Default.MoreVert, contentDescription = "更多") }
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            menuItems.forEach { item ->
+                DropdownMenuItem(
+                    text = { MiFiActionContent(loading = item.loading) { Text(item.label) } },
+                    enabled = item.enabled && !item.loading,
+                    onClick = {
+                        if (item.dismissOnClick) expanded = false
+                        item.onClick()
                     }
-                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                        menuItems.forEach { item ->
-                            DropdownMenuItem(
-                                text = { MiFiActionContent(loading = item.loading) { Text(item.label) } },
-                                enabled = item.enabled && !item.loading,
-                                onClick = {
-                                    if (item.dismissOnClick) expanded = false
-                                    item.onClick()
-                                }
-                            )
-                        }
-                    }
-                }
+                )
             }
         }
     }

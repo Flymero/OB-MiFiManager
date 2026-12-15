@@ -7,28 +7,24 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,21 +36,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.flymero.mifimanager.data.model.ClientDevice
-import com.flymero.mifimanager.data.model.ConnectedDevice
 import com.flymero.mifimanager.ui.components.CardTitle
 import com.flymero.mifimanager.ui.components.DeviceListItem
 import com.flymero.mifimanager.ui.components.DeviceMenuItem
@@ -62,21 +54,21 @@ import com.flymero.mifimanager.ui.components.InfoRow
 import com.flymero.mifimanager.ui.components.KeyValueRow
 import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 import com.flymero.mifimanager.ui.components.SectionCard
-import com.flymero.mifimanager.ui.theme.Success
+import com.flymero.mifimanager.ui.components.ThemeModeButton
+import com.flymero.mifimanager.ui.components.deviceDisplayName
 import com.flymero.mifimanager.ui.theme.mifiDefaultSpatialSpec
-import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
-import com.flymero.mifimanager.ui.theme.mifiFastSpatialSpec
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DevicesScreen(
+    openOnline: Boolean,
+    onOnlineOpened: () -> Unit,
     onNavigateToAuth: () -> Unit = {},
     viewModel: DevicesViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
-    var selectedTab by remember { mutableIntStateOf(0) }
     var selectedDevice by remember { mutableStateOf<ClientDevice?>(null) }
     val detailDevice = selectedDevice?.let { selected ->
         state.deviceInfo.clientList.firstOrNull { it.mac.equals(selected.mac, ignoreCase = true) }
@@ -85,11 +77,14 @@ fun DevicesScreen(
         if (selectedDevice != null && detailDevice == null) selectedDevice = null
     }
     PageActivityEffect(key = selectedDevice?.mac) { viewModel.setActive(it, selectedDevice != null) }
-    val pagerState = rememberPagerState(pageCount = { 4 })
+    val pagerState = rememberPagerState(initialPage = if (openOnline) 1 else 0, pageCount = { 4 })
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(pagerState.currentPage) {
-        selectedTab = pagerState.currentPage
+    LaunchedEffect(openOnline) {
+        if (openOnline) {
+            pagerState.requestScrollToPage(1)
+            onOnlineOpened()
+        }
     }
 
     if (state.isLoading) {
@@ -105,153 +100,74 @@ fun DevicesScreen(
     val allClients = state.deviceInfo.clientList
     val onlineDevices = allClients.filter { it.status == "1" }
     val blockedDevices = allClients.filter { it.status == "2" }
-    val offlineDevices = allClients.filter { it.status == "0" }
+    val offlineDevices = allClients.filter { it.status != "1" && it.status != "2" }
     val historyDevices = state.deviceInfo.knownDevicesList
         .filter { history -> allClients.none { it.mac.equals(history.mac, ignoreCase = true) } }
 
-    val tabTitles = listOf(
-        "全部 ${if (state.devicesReady) allClients.size else "--"}",
-        "在线设备 ${if (state.devicesReady) onlineDevices.size else "--"}",
-        "已屏蔽 ${if (state.devicesReady) blockedDevices.size else "--"}",
-        "离线设备 ${if (state.devicesReady) offlineDevices.size else "--"}"
-    )
-
+    val groups = listOf("在线" to onlineDevices, "已屏蔽" to blockedDevices, "离线" to offlineDevices)
+    val tabs = listOf("全部" to (allClients.size + historyDevices.size)) + groups.map { it.first to it.second.size }
     ExpressiveRefreshBox(refreshing = state.isRefreshing, onRefresh = { viewModel.refresh() }, enabled = !state.isActing) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(text = "设备管理", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    IconButton(
-                        shapes = IconButtonDefaults.shapes(),
-                        onClick = onNavigateToAuth,
-                        colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
-                        )
-                    ) {
-                        Icon(Icons.Default.Security, contentDescription = "上网认证")
-                    }
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("设备管理", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                IconButton(shapes = IconButtonDefaults.shapes(), onClick = onNavigateToAuth) {
+                    Icon(Icons.Default.Security, contentDescription = "上网认证")
+                }
+                ThemeModeButton()
+            }
+            val chipScroll = rememberLazyListState()
+            LaunchedEffect(pagerState.currentPage) {
+                val page = pagerState.currentPage
+                val layout = chipScroll.layoutInfo
+                val chip = layout.visibleItemsInfo.find { it.index == page }
+                if (chip == null || chip.offset < layout.viewportStartOffset || chip.offset + chip.size > layout.viewportEndOffset) {
+                    chipScroll.animateScrollToItem(page)
                 }
             }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val pagerScrollSpec = mifiDefaultSpatialSpec<Float>()
-                tabTitles.forEachIndexed { index, title ->
-                    DeviceCategoryTab(
-                        title = title,
-                        selected = selectedTab == index,
-                        onClick = {
-                            selectedTab = index
-                            scope.launch {
-                                pagerState.animateScrollToPage(
-                                    page = index,
-                                    animationSpec = pagerScrollSpec
-                                )
-                            }
-                        }
-                    )
+            LazyRow(state = chipScroll, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(tabs) { index, (label, count) ->
+                    val spec = mifiDefaultSpatialSpec<Float>()
+                    FilterChip(selected = pagerState.currentPage == index,
+                        onClick = { scope.launch { pagerState.animateScrollToPage(index, animationSpec = spec) } },
+                        label = { Text("$label ${if (state.devicesReady) count else "--"}") }, shape = CircleShape)
                 }
             }
-
-            val sectionTitle = when (selectedTab) {
-                0 -> "全部设备"
-                1 -> "在线设备"
-                2 -> "已屏蔽设备"
-                else -> "离线设备"
-            }
-
-            Text(
-                text = sectionTitle,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.weight(1f)
-            ) { page ->
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    when (page) {
-                        0 -> {
-                            items(onlineDevices, key = { it.mac }) { device ->
-                                ClientDeviceItem(device, "在线", Success, false, currentDeviceMac, context, viewModel) {
-                                    selectedDevice = device
-                                }
-                            }
-                            items(blockedDevices, key = { it.mac }) { device ->
-                                ClientDeviceItem(device, "已屏蔽", MaterialTheme.colorScheme.onErrorContainer, true, currentDeviceMac, context, viewModel) {
-                                    selectedDevice = device
-                                }
-                            }
-                            items(offlineDevices, key = { it.mac }) { device ->
-                                ClientDeviceItem(device, "离线", MaterialTheme.colorScheme.onSurfaceVariant, false, currentDeviceMac, context, viewModel) {
-                                    selectedDevice = device
-                                }
-                            }
-                        }
-                        1 -> items(onlineDevices, key = { it.mac }) { device ->
-                            ClientDeviceItem(device, "在线", Success, false, currentDeviceMac, context, viewModel) {
-                                selectedDevice = device
-                            }
-                        }
-                        2 -> items(blockedDevices, key = { it.mac }) { device ->
-                            ClientDeviceItem(device, "已屏蔽", MaterialTheme.colorScheme.onErrorContainer, true, currentDeviceMac, context, viewModel) {
-                                selectedDevice = device
-                            }
-                        }
-                        3 -> items(offlineDevices, key = { it.mac }) { device ->
-                            ClientDeviceItem(device, "离线", MaterialTheme.colorScheme.onSurfaceVariant, false, currentDeviceMac, context, viewModel) {
-                                selectedDevice = device
-                            }
-                        }
-                    }
-
-                    if (page == 0 && historyDevices.isNotEmpty()) {
+            HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { page ->
+                LazyColumn(Modifier.fillMaxSize()) {
+                    val count = tabs[page].second
+                    if (!state.devicesReady || count == 0) {
                         item {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                                modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
-                            ) {
-                                Text(
-                                    text = "历史设备",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "以下设备当前未在线，仅保留历史记录。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            val message = when {
+                                !state.devicesReady -> "设备列表暂不可用"
+                                page == 0 -> "暂无设备"
+                                else -> "暂无${tabs[page].first}设备"
+                            }
+                            Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+                                Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        items(historyDevices, key = { it.mac }) { device ->
-                            HistoryDeviceItem(device)
+                    }
+                    if (!state.devicesReady) return@LazyColumn
+                    groups.forEachIndexed { index, (title, clients) ->
+                        if (clients.isEmpty() || (page != 0 && page != index + 1)) return@forEachIndexed
+                        if (page == 0) item(key = title) { GroupTitle("${title}设备") }
+                        itemsIndexed(clients, key = { _, device -> device.mac }) { i, device ->
+                            ClientDeviceItem(device, i == 0, i == clients.lastIndex, currentDeviceMac, context, viewModel) {
+                                selectedDevice = device
+                            }
+                        }
+                    }
+                    if (page == 0 && historyDevices.isNotEmpty()) {
+                        item { GroupTitle("历史设备") }
+                        itemsIndexed(historyDevices, key = { _, device -> "history:${device.mac}" }) { i, device ->
+                            DeviceListItem(device.decodedName(), device.mac, device.ipAddress, online = false,
+                                isCurrentDevice = false, isBlocked = false, first = i == 0, last = i == historyDevices.lastIndex)
                         }
                     }
                 }
             }
         }
-    }
     }
 
     detailDevice?.let { device ->
@@ -263,67 +179,15 @@ fun DevicesScreen(
 }
 
 @Composable
-private fun DeviceCategoryTab(
-    title: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val textColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = mifiFastEffectsSpec(),
-        label = "device-tab-text"
-    )
-    val indicatorColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-        animationSpec = mifiFastEffectsSpec(),
-        label = "device-tab-indicator-color"
-    )
-    val indicatorScale by animateFloatAsState(
-        targetValue = if (selected) 1f else 0f,
-        animationSpec = mifiFastSpatialSpec(),
-        label = "device-tab-indicator-scale"
-    )
-    Column(
-        modifier = Modifier
-            .clickable(onClick = onClick)
-            .padding(vertical = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = textColor,
-            maxLines = 1
-        )
-        Box(
-            modifier = Modifier
-                .height(3.dp)
-                .fillMaxWidth()
-                .graphicsLayer { scaleX = indicatorScale }
-                .background(
-                    color = indicatorColor,
-                    shape = CircleShape
-                )
-        ) {
-            if (!selected) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(Color.Transparent, CircleShape)
-                )
-            }
-        }
-    }
+private fun GroupTitle(label: String) {
+    Text(label, Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
 }
 
 @Composable
 private fun ClientDeviceItem(
     device: ClientDevice,
-    statusText: String,
-    statusColor: Color,
-    isBlocked: Boolean,
+    first: Boolean,
+    last: Boolean,
     currentDeviceMac: String,
     context: Context,
     viewModel: DevicesViewModel,
@@ -333,12 +197,15 @@ private fun ClientDeviceItem(
     val canAct = state.devicesReady && state.macFiltersReady && currentDeviceMac.isNotBlank() &&
         !state.isActing && !state.isRefreshing
     val isCurrentDevice = currentDeviceMac.isNotBlank() && device.mac.trim().replace('-', ':').uppercase() == currentDeviceMac
+    val isBlocked = device.status == "2"
     DeviceListItem(
         name = device.decodedName(),
         mac = device.mac,
         ip = device.ip,
-        statusText = statusText,
-        statusColor = statusColor,
+        online = device.isOnline(),
+        isCurrentDevice = isCurrentDevice,
+        first = first,
+        last = last,
         isBlocked = isBlocked,
         onClick = onOpenDetails,
         menuItems = buildList {
@@ -367,19 +234,6 @@ private fun ClientDeviceItem(
 }
 
 @Composable
-private fun HistoryDeviceItem(device: ConnectedDevice) {
-    DeviceListItem(
-        name = device.decodedName(),
-        mac = device.mac,
-        ip = device.ipAddress,
-        statusText = "历史",
-        statusColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        isBlocked = false,
-        menuItems = emptyList()
-    )
-}
-
-@Composable
 private fun DeviceTrafficDetailSheet(
     device: ClientDevice,
     context: Context
@@ -391,7 +245,7 @@ private fun DeviceTrafficDetailSheet(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         SectionCard {
-            CardTitle(title = device.decodedName())
+            CardTitle(title = deviceDisplayName(device.decodedName(), device.mac))
             KeyValueRow(label = "状态", value = device.statusText())
             HorizontalDivider()
             KeyValueRow(label = "MAC", value = device.mac, onCopy = {

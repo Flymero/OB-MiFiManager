@@ -8,7 +8,16 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.SignalCellularAlt
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -65,7 +74,9 @@ import com.flymero.mifimanager.data.model.SimInfo
 import com.flymero.mifimanager.data.model.WanInfo
 import com.flymero.mifimanager.ui.components.LocalAppToast
 import com.flymero.mifimanager.ui.components.InfoRow
-import com.flymero.mifimanager.ui.components.KeyValueRow
+import com.flymero.mifimanager.ui.components.ThemeModeButton
+import com.flymero.mifimanager.ui.components.SettingsSummaryRow
+import com.flymero.mifimanager.ui.theme.Success
 import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 import com.flymero.mifimanager.ui.components.MiFiActionContent
 import com.flymero.mifimanager.ui.components.MiFiConfirmationDialog
@@ -91,8 +102,9 @@ fun DeviceScreen(
     var pendingSimId by remember { mutableStateOf<String?>(null) }
     var networkSettingsSheet by remember { mutableStateOf<NetworkSettingsSheet?>(null) }
     var pendingNetworkAction by remember { mutableStateOf<NetworkSettingsPending?>(null) }
-    var deviceInfoExpanded by remember { mutableStateOf(false) }
+    var showDeviceDetails by remember { mutableStateOf(false) }
     val visibleSurface = when {
+        showDeviceDetails -> "INFO"
         showSimManagementSheet -> "SIM"
         showNetworkModeSheet -> "NETWORK"
         showPasswordDialog -> "PASSWORD"
@@ -156,8 +168,8 @@ fun DeviceScreen(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             val themeControl = LocalThemeControl.current
             Row(
@@ -176,21 +188,18 @@ fun DeviceScreen(
                             contentDescription = "主题与外观"
                         )
                     }
+                    ThemeModeButton()
                 }
             }
 
-            DeviceInfoCard(
-                homepage = homepage,
-                firmwareVersion = firmware.versionNum.ifEmpty { homepage.swVersion },
-                hardwareVersion = firmware.hwVersion.ifEmpty { homepage.hwVersion },
-                firmwareDate = firmware.versionDate,
-                expanded = deviceInfoExpanded,
-                context = context,
-                onToggleExpanded = { deviceInfoExpanded = !deviceInfoExpanded }
-            )
+            ManagementCard(title = "设备信息") {
+                InfoRow("设备型号", homepage.deviceName.ifBlank { homepage.deviceModel }.ifBlank { "--" })
+                InfoRow("固件版本", shortFirmwareVersion(firmware.versionNum.ifBlank { homepage.swVersion }))
+                HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                SettingsSummaryRow("查看设备详情", "", !actionLoading, Icons.Rounded.Info) { showDeviceDetails = true }
+            }
 
             SimManagementCard(
-                loading = actionLoading,
                 enabled = state.simReady && !actionLoading && !state.isRefreshing,
                 simInfo = simInfo,
                 homepageNetworkName = homepage.networkName,
@@ -198,7 +207,6 @@ fun DeviceScreen(
             )
 
             NetworkCard(
-                loading = actionLoading,
                 enabled = state.wanReady && !actionLoading && !state.isRefreshing,
                 wan = wan,
                 apn = apn.apn,
@@ -239,6 +247,14 @@ fun DeviceScreen(
     }
 
     val pendingNetwork = pendingNetworkAction.takeIf { state.operationInProgress }
+    if (showDeviceDetails) {
+        DeviceDetailsSheet(
+            homepage, firmware.versionNum.ifBlank { homepage.swVersion },
+            firmware.hwVersion.ifBlank { homepage.hwVersion }, firmware.versionDate, context,
+            onDismiss = { showDeviceDetails = false }
+        )
+    }
+
     when (networkSettingsSheet) {
         NetworkSettingsSheet.DHCP -> DhcpDetailsSheet(dhcp, state.dhcpReady) { networkSettingsSheet = null }
         NetworkSettingsSheet.DNS -> DnsSettingsSheet(
@@ -442,89 +458,77 @@ fun DeviceScreen(
 }
 
 
+internal fun shortFirmwareVersion(version: String): String {
+    val full = version.trim().ifBlank { return "--" }
+    val suffix = full.substringAfterLast('_')
+    return if (suffix.matches(Regex("[vV][0-9]+(?:[.-][0-9]+)*"))) suffix else full
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DeviceInfoCard(
+private fun DeviceDetailsSheet(
     homepage: HomepageInfo,
     firmwareVersion: String,
     hardwareVersion: String,
     firmwareDate: String,
-    expanded: Boolean,
     context: Context,
-    onToggleExpanded: () -> Unit
+    onDismiss: () -> Unit
 ) {
-    ManagementCard(title = "设备信息") {
-        KeyValueRow(
-            label = "设备型号",
-            value = homepage.deviceName.ifEmpty { homepage.deviceModel }.ifBlank { "--" },
-            showChevron = true,
-            onClick = onToggleExpanded
-        )
-        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-        CopyInfoRow("固件版本", firmwareVersion.ifBlank { "--" }, context)
-        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-        CopyInfoRow("IMEI", homepage.imei.ifBlank { "--" }, context)
-        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-        CopyInfoRow("MAC 地址", homepage.mac.ifBlank { "--" }, context)
-
-        AnimatedVisibility(expanded) {
-            Column {
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                InfoRow("硬件版本", hardwareVersion.ifBlank { "--" })
-                InfoRow("发布日期", firmwareDate.ifBlank { "--" })
-                CopyInfoRow("序列号", homepage.serialNumber.ifBlank { "--" }, context)
-                CopyInfoRow("IMSI", homepage.imsi.ifBlank { "--" }, context)
-                CopyInfoRow("ICCID", homepage.iccid.ifBlank { "--" }, context)
+    val scope = rememberCoroutineScope()
+    val sheet = rememberBottomSheetState(initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
+        SheetSystemBarsEffect()
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("设备详情", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                IconButton(onClick = { scope.launch { sheet.hide(); if (!sheet.isVisible) onDismiss() } }) {
+                    Icon(Icons.Rounded.Close, "关闭")
+                }
             }
+            InfoRow("设备型号", homepage.deviceName.ifBlank { homepage.deviceModel }.ifBlank { "--" })
+            CopyInfoRow("固件版本", firmwareVersion, context)
+            CopyInfoRow("硬件版本", hardwareVersion, context)
+            CopyInfoRow("发布日期", firmwareDate, context)
+            HorizontalDivider()
+            CopyInfoRow("IMEI", homepage.imei, context)
+            CopyInfoRow("MAC 地址", homepage.mac, context)
+            CopyInfoRow("序列号", homepage.serialNumber, context)
+            CopyInfoRow("IMSI", homepage.imsi, context)
+            CopyInfoRow("ICCID", homepage.iccid, context)
         }
     }
 }
 
 @Composable
 internal fun SimManagementCard(
-    loading: Boolean,
     enabled: Boolean,
     simInfo: SimInfo,
     homepageNetworkName: String,
     onOpenSimSheet: () -> Unit
 ) {
     val summary = simManagementSummary(simInfo, homepageNetworkName)
-    ManagementCard(
-        title = "SIM 卡管理",
-        icon = { Icon(Icons.Default.SimCard, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
-    ) {
-        InfoRow("当前模式", summary.modeLabel)
+    ManagementCard(title = "SIM 卡管理") {
         InfoRow("当前 SIM", summary.currentSimLabel)
-
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedButton(
-            contentPadding = ButtonDefaults.ContentPadding,
-            shapes = ButtonDefaults.shapes(),
-            enabled = enabled,
-            onClick = onOpenSimSheet,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            MiFiActionContent(loading) { Text("切换 SIM 卡") }
-        }
+        SettingsSummaryRow("切换 SIM 卡", summary.modeLabel, enabled, Icons.Default.SimCard, onOpenSimSheet)
     }
 }
 
 @Composable
 private fun NetworkCard(
-    loading: Boolean,
     enabled: Boolean,
     wan: WanInfo,
     apn: String,
     onOpenModeSheet: () -> Unit
 ) {
     ManagementCard(title = "移动网络") {
-        InfoRow("当前模式", wan.networkModeName())
+        SettingsSummaryRow("网络模式", wan.networkModeName(), enabled, Icons.Rounded.SignalCellularAlt, onOpenModeSheet)
         InfoRow("MTU", wan.mtu.ifBlank { "--" })
         InfoRow("APN", apn.ifBlank { "--" })
 
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedButton(contentPadding = ButtonDefaults.ContentPadding, shapes = ButtonDefaults.shapes(), enabled = enabled, onClick = onOpenModeSheet, modifier = Modifier.fillMaxWidth()) {
-            MiFiActionContent(loading) { Text("切换网络模式") }
-        }
     }
 }
 
@@ -585,11 +589,11 @@ internal fun ManagementCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
         ),
-        shape = MaterialTheme.shapes.large
+        shape = MaterialTheme.shapes.extraLarge
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -601,7 +605,6 @@ internal fun ManagementCard(
                     fontWeight = FontWeight.SemiBold
                 )
             }
-            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
             content()
         }
     }
@@ -609,12 +612,26 @@ internal fun ManagementCard(
 
 @Composable
 private fun CopyInfoRow(label: String, value: String, context: Context) {
-    KeyValueRow(
-        label = label,
-        value = value,
-        valueMaxLines = 2,
-        onCopy = { if (value.isNotBlank() && value != "--") copyToClipboard(context, label, value) }
-    )
+    var copied by remember(value) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1200)
+            copied = false
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            Text(value.ifBlank { "--" }, style = MaterialTheme.typography.bodyLarge)
+        }
+        IconButton(enabled = value.isNotBlank() && value != "--", onClick = {
+            copyToClipboard(context, label, value)
+            copied = true
+        }) {
+            if (copied) Icon(Icons.Rounded.Check, "已复制", tint = Success)
+            else Icon(Icons.Rounded.ContentCopy, "复制$label")
+        }
+    }
 }
 
 private fun networkModeOptions(defaultMode: String): List<NetworkModeOption> = when (defaultMode) {

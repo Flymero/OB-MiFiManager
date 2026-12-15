@@ -5,6 +5,8 @@ import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import com.flymero.mifimanager.data.model.ThemeMode
+import com.flymero.mifimanager.data.model.ThemeSettings
 import androidx.activity.SystemBarStyle
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -64,10 +66,18 @@ class MainActivity : ComponentActivity() {
             var showThemePicker by rememberSaveable { mutableStateOf(false) }
             val systemDark = isSystemInDarkTheme()
             val darkMode = resolveDarkTheme(themeSettings.mode, systemDark)
+            fun applyTheme(settings: ThemeSettings) {
+                dataStore.saveThemeSettings(settings)
+                rememberSplashTheme(settings.mode)
+                themeSettings = settings
+            }
             val themeControl = ThemeControl(
                 settings = themeSettings,
                 isDark = darkMode,
-                openThemePicker = { showThemePicker = true }
+                openThemePicker = { showThemePicker = true },
+                toggleDarkMode = {
+                    applyTheme(themeSettings.copy(mode = if (darkMode) ThemeMode.LIGHT else ThemeMode.DARK))
+                }
             )
             CompositionLocalProvider(
                 LocalThemeControl provides themeControl,
@@ -87,9 +97,7 @@ class MainActivity : ComponentActivity() {
                                     settings = themeSettings,
                                     onDismiss = { showThemePicker = false },
                                     onApply = {
-                                        dataStore.saveThemeSettings(it)
-                                        rememberSplashTheme(it.mode)
-                                        themeSettings = it
+                                        applyTheme(it)
                                         showThemePicker = false
                                     }
                                 )

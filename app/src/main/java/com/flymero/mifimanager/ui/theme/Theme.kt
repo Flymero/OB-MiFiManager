@@ -27,7 +27,8 @@ import com.flymero.mifimanager.data.model.ThemeSettings
 data class ThemeControl(
     val settings: ThemeSettings = ThemeSettings(),
     val isDark: Boolean = false,
-    val openThemePicker: () -> Unit = {}
+    val openThemePicker: () -> Unit = {},
+    val toggleDarkMode: () -> Unit = {}
 )
 
 val LocalThemeControl = compositionLocalOf { ThemeControl() }

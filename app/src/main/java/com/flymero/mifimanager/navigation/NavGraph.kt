@@ -31,6 +31,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
@@ -92,6 +95,17 @@ fun MiFiNavHost() {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
     val currentBaseRoute = currentRoute?.substringBefore("?")
+    var openOnline by rememberSaveable { mutableStateOf(false) }
+    var pendingWifiTab by remember { mutableStateOf<Screen?>(null) }
+
+    fun navigateTab(screen: Screen) {
+        if (navController.currentDestination?.route == screen.route) return
+        navController.navigate(screen.route) {
+            popUpTo(Screen.Dashboard.route) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val isLoginRoute = currentBaseRoute?.startsWith("login") == true
@@ -105,6 +119,8 @@ fun MiFiNavHost() {
     LaunchedEffect(authenticated, sessionExpired, currentBaseRoute) {
         // Restored navigation state after process death is not proof of authentication.
         if (!authenticated && currentBaseRoute != null && !isLoginRoute) {
+            openOnline = false
+            pendingWifiTab = null
             // Saved bottom-tab stacks retain their ViewModels; they belong to the old login.
             bottomNavItems.forEach { navController.clearBackStack(it.route) }
             navController.clearBackStack(AUTH_ROUTE)
@@ -155,13 +171,9 @@ fun MiFiNavHost() {
                                         it.route == screen.route
                                     } == true,
                                     onClick = {
-                                        navController.navigate(screen.route) {
-                                            popUpTo(Screen.Dashboard.route) {
-                                                saveState = true
-                                            }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
+                                        if (currentBaseRoute == Screen.Wifi.route && screen != Screen.Wifi) {
+                                            pendingWifiTab = screen
+                                        } else navigateTab(screen)
                                     }
                                 )
                             }
@@ -259,11 +271,30 @@ fun MiFiNavHost() {
                         )
                     }
                     composable("dashboard") {
-                        if (authenticated) DashboardScreen() else SessionLoading()
+                        if (authenticated) DashboardScreen(onOpenDevices = {
+                            openOnline = true
+                            navigateTab(Screen.Devices)
+                        }) else SessionLoading()
                     }
-                    composable("wifi") { if (authenticated) WifiScreen() else SessionLoading() }
+                    composable("wifi") {
+                        if (authenticated) WifiScreen(
+                            leaveRequested = pendingWifiTab != null,
+                            onBack = { if (navController.currentDestination?.route == Screen.Wifi.route) navController.popBackStack() },
+                            onLeaveResult = { leave ->
+                                val target = pendingWifiTab
+                                pendingWifiTab = null
+                                if (leave && target != null && navController.currentDestination?.route == Screen.Wifi.route) {
+                                    navigateTab(target)
+                                }
+                            }
+                        ) else SessionLoading()
+                    }
                     composable("devices") {
-                        if (authenticated) DevicesScreen(onNavigateToAuth = { navController.navigate(AUTH_ROUTE) }) else SessionLoading()
+                        if (authenticated) DevicesScreen(
+                            openOnline = openOnline,
+                            onOnlineOpened = { openOnline = false },
+                            onNavigateToAuth = { navController.navigate(AUTH_ROUTE) }
+                        ) else SessionLoading()
                     }
                     composable(AUTH_ROUTE) {
                         if (authenticated) InternetAuthScreen(

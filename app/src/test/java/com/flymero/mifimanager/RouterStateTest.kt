@@ -17,6 +17,8 @@ import com.flymero.mifimanager.ui.wifi.WifiViewModel
 import com.flymero.mifimanager.ui.devices.DevicesViewModel
 import com.flymero.mifimanager.ui.device.DeviceViewModel
 import com.flymero.mifimanager.ui.device.DeviceState
+import com.flymero.mifimanager.ui.device.blacklistSummary
+import com.flymero.mifimanager.ui.device.localNetworkSummary
 import com.flymero.mifimanager.ui.dashboard.DashboardConnectionStatus
 import com.flymero.mifimanager.ui.dashboard.DashboardViewModel
 import com.flymero.mifimanager.ui.GlobalMessageBus
@@ -987,6 +989,101 @@ class RouterStateTest {
         assertEquals(beforeSecurity, calls.count { it == "getWlanSecurityInfo" })
         assertEquals(beforeWps, calls.count { it == "getWlanWpsInfo" })
         assertEquals(1, calls.count { it == "setWlan" })
+    }
+
+    @Test fun openingNetworkSheetsDoesNotClearCardsEvenBeforeCacheDelivery() = runViewModelTest {
+        val vm = readyDevice()
+        replies["getWlanMacFiltersInfo"] = { WlanMacFiltersInfo(enable = "1", mode = "2") }
+        runCurrent()
+        val initial = vm.state.value
+        val lan = localNetworkSummary(initial.dhcpInfo, initial.dhcpReady)
+        val blacklist = blacklistSummary(initial.macFiltersInfo, initial.macFiltersReady, false)
+        assertTrue(blacklist.checked)
+        for (sheet in listOf("DHCP", "DNS", "STATIC_IP", "BLACKLIST")) {
+            vm.setActive(false)
+            vm.setActive(true, sheet)
+            val opening = vm.state.value
+            assertEquals(sheet, lan, localNetworkSummary(opening.dhcpInfo, opening.dhcpReady))
+            assertEquals(sheet, blacklist, blacklistSummary(opening.macFiltersInfo, opening.macFiltersReady, opening.isMacFilterSyncing))
+            runCurrent()
+            assertTrue(vm.state.value.canEditDhcp)
+            assertTrue(vm.state.value.canEditMacFilters)
+            vm.setActive(true); runCurrent()
+        }
+        assertEquals(1, calls.count { it == "getDhcpInfo" })
+        assertEquals(1, calls.count { it == "getWlanMacFiltersInfo" })
+    }
+
+    @Test fun slowLanSheetReadKeepsSummaryButBlocksWritesUntilNewDataArrives() = runViewModelTest {
+        val vm = readyDevice(); runCurrent()
+        val original = vm.state.value.dhcpInfo
+        advanceTimeBy(5_001)
+        pendingReplies["getDhcpInfo"] = { reply ->
+            backgroundScope.launch {
+                delay(500)
+                reply.resumeWith(Result.success(original.copy(dnsEnable = "1")))
+            }
+        }
+        vm.setActive(true, "DNS"); runCurrent()
+        val waiting = vm.state.value
+        assertEquals("自动", localNetworkSummary(waiting.dhcpInfo, waiting.dhcpReady).dns)
+        assertFalse(waiting.canEditDhcp)
+        assertTrue(waiting.canEditMacFilters)
+        vm.saveDns(false, "", ""); runCurrent()
+        assertFalse(calls.contains("setLan"))
+        advanceTimeBy(500); runCurrent()
+        val updated = vm.state.value
+        assertEquals("自定义", localNetworkSummary(updated.dhcpInfo, updated.dhcpReady).dns)
+        assertTrue(updated.canEditDhcp)
+        assertEquals(2, calls.count { it == "getDhcpInfo" })
+    }
+
+    @Test fun slowBlacklistReadKeepsSwitchCheckedUntilActualFailure() = runViewModelTest {
+        val vm = readyDevice()
+        replies["getWlanMacFiltersInfo"] = { WlanMacFiltersInfo(enable = "1", mode = "2") }
+        runCurrent()
+        advanceTimeBy(5_001)
+        pendingReplies["getWlanMacFiltersInfo"] = { reply ->
+            backgroundScope.launch {
+                delay(500)
+                reply.resumeWith(Result.failure(IllegalStateException("synthetic filter failure")))
+            }
+        }
+        vm.setActive(true, "BLACKLIST"); runCurrent()
+        val waiting = vm.state.value
+        val summary = blacklistSummary(waiting.macFiltersInfo, waiting.macFiltersReady, waiting.isMacFilterSyncing)
+        assertTrue(summary.checked)
+        assertEquals("已启用 · 已保存 0 条", summary.status)
+        assertFalse(waiting.canEditMacFilters)
+        assertTrue(waiting.canEditDhcp)
+        vm.setMacBlacklistEnabled(false); runCurrent()
+        assertFalse(calls.contains("setWlanMacFilters"))
+        advanceTimeBy(500); runCurrent()
+        val failed = vm.state.value
+        assertFalse(failed.macFiltersReady)
+        assertFalse(failed.canEditMacFilters)
+        assertEquals(WlanMacFiltersInfo(), failed.macFiltersInfo)
+        assertTrue(failed.dhcpReady)
+    }
+
+    @Test fun dismissingBlacklistDuringReadRestoresPageEditingAndIgnoresLateReply() = runViewModelTest {
+        val vm = readyDevice()
+        val original = WlanMacFiltersInfo(enable = "1", mode = "2")
+        replies["getWlanMacFiltersInfo"] = { original }
+        runCurrent()
+        advanceTimeBy(5_001)
+        lateinit var delayed: Continuation<Any?>
+        pendingReplies["getWlanMacFiltersInfo"] = { delayed = it }
+        vm.setActive(true, "BLACKLIST"); runCurrent()
+        assertFalse(vm.state.value.canEditMacFilters)
+        vm.setActive(false, "BLACKLIST")
+        vm.setActive(true); runCurrent()
+        assertTrue(vm.state.value.canEditMacFilters)
+        assertEquals(original, vm.state.value.macFiltersInfo)
+        delayed.resumeWith(Result.success(original.copy(enable = "0"))); runCurrent()
+        assertEquals(original, vm.state.value.macFiltersInfo)
+        assertTrue(vm.state.value.canEditMacFilters)
+        assertEquals(2, calls.count { it == "getWlanMacFiltersInfo" })
     }
 
     @Test fun settingsSheetOnlyReadsItsOwnDataAndFirmwareIsSessionCached() = runViewModelTest {

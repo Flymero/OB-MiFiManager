@@ -260,7 +260,7 @@ fun DeviceScreen(
         NetworkSettingsSheet.DNS -> DnsSettingsSheet(
             dhcp = dhcp,
             isReady = state.dhcpReady,
-            enabled = !actionLoading && !state.isRefreshing,
+            enabled = state.canEditDhcp && !actionLoading && !state.isRefreshing,
             loading = pendingNetwork?.action == NetworkSettingsAction.SAVE_DNS,
             onDismissRequest = { networkSettingsSheet = null },
             onSave = { custom, first, second ->
@@ -270,7 +270,7 @@ fun DeviceScreen(
         NetworkSettingsSheet.STATIC_IP -> StaticIpBindingsSheet(
             dhcp = dhcp,
             isReady = state.dhcpReady,
-            enabled = !actionLoading && !state.isRefreshing,
+            enabled = state.canEditDhcp && !actionLoading && !state.isRefreshing,
             pending = pendingNetwork,
             onDismissRequest = { networkSettingsSheet = null },
             onAdd = { mac, ip ->
@@ -284,7 +284,7 @@ fun DeviceScreen(
             macFilters = state.macFiltersInfo,
             isReady = state.macFiltersReady,
             isSyncing = state.isMacFilterSyncing || state.isRefreshing,
-            enabled = !actionLoading && !state.isRefreshing,
+            enabled = state.canEditMacFilters && !actionLoading && !state.isRefreshing,
             pending = pendingNetwork,
             onDismissRequest = { networkSettingsSheet = null },
             onAdd = { mac ->

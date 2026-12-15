@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -74,13 +75,13 @@ import com.flymero.mifimanager.data.model.SimInfo
 import com.flymero.mifimanager.data.model.WanInfo
 import com.flymero.mifimanager.ui.components.LocalAppToast
 import com.flymero.mifimanager.ui.components.InfoRow
-import com.flymero.mifimanager.ui.components.ThemeModeButton
+import com.flymero.mifimanager.ui.components.KeyValueRow
 import com.flymero.mifimanager.ui.components.SettingsSummaryRow
 import com.flymero.mifimanager.ui.theme.Success
 import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 import com.flymero.mifimanager.ui.components.MiFiActionContent
 import com.flymero.mifimanager.ui.components.MiFiConfirmationDialog
-import com.flymero.mifimanager.ui.theme.LocalThemeControl
+import com.flymero.mifimanager.ui.theme.LocalOpenThemePicker
 import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
 
 private data class NetworkModeOption(val value: String, val label: String)
@@ -94,7 +95,6 @@ fun DeviceScreen(
     val state by viewModel.state.collectAsState()
     val actionLoading = state.operationInProgress || state.isLoggingOut
     val appToast = LocalAppToast.current
-    val context = LocalContext.current
     var pendingDeviceConfirmation by remember { mutableStateOf<DeviceConfirmationAction?>(null) }
     var showPasswordDialog by remember { mutableStateOf(false) }
     var showNetworkModeSheet by remember { mutableStateOf(false) }
@@ -171,24 +171,14 @@ fun DeviceScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            val themeControl = LocalThemeControl.current
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(text = "设置", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-
-                    IconButton(shapes = IconButtonDefaults.shapes(), onClick = themeControl.openThemePicker) {
-                        Icon(
-                            imageVector = Icons.Default.Palette,
-                            contentDescription = "主题与外观"
-                        )
-                    }
-                    ThemeModeButton()
+                Text(text = "设置", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                IconButton(shapes = IconButtonDefaults.shapes(), onClick = LocalOpenThemePicker.current) {
+                    Icon(Icons.Default.Palette, contentDescription = "主题与外观")
                 }
             }
 
@@ -250,7 +240,7 @@ fun DeviceScreen(
     if (showDeviceDetails) {
         DeviceDetailsSheet(
             homepage, firmware.versionNum.ifBlank { homepage.swVersion },
-            firmware.hwVersion.ifBlank { homepage.hwVersion }, firmware.versionDate, context,
+            firmware.hwVersion.ifBlank { homepage.hwVersion }, firmware.versionDate,
             onDismiss = { showDeviceDetails = false }
         )
     }
@@ -471,7 +461,6 @@ private fun DeviceDetailsSheet(
     firmwareVersion: String,
     hardwareVersion: String,
     firmwareDate: String,
-    context: Context,
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -489,16 +478,16 @@ private fun DeviceDetailsSheet(
                     Icon(Icons.Rounded.Close, "关闭")
                 }
             }
-            InfoRow("设备型号", homepage.deviceName.ifBlank { homepage.deviceModel }.ifBlank { "--" })
-            CopyInfoRow("固件版本", firmwareVersion, context)
-            CopyInfoRow("硬件版本", hardwareVersion, context)
-            CopyInfoRow("发布日期", firmwareDate, context)
+            KeyValueRow("设备型号", homepage.deviceName.ifBlank { homepage.deviceModel }.ifBlank { "--" }, valueMaxLines = Int.MAX_VALUE)
+            KeyValueRow("固件版本", firmwareVersion.ifBlank { "--" }, valueMaxLines = Int.MAX_VALUE)
+            KeyValueRow("硬件版本", hardwareVersion.ifBlank { "--" }, valueMaxLines = Int.MAX_VALUE)
+            KeyValueRow("发布日期", firmwareDate.ifBlank { "--" }, valueMaxLines = Int.MAX_VALUE)
             HorizontalDivider()
-            CopyInfoRow("IMEI", homepage.imei, context)
-            CopyInfoRow("MAC 地址", homepage.mac, context)
-            CopyInfoRow("序列号", homepage.serialNumber, context)
-            CopyInfoRow("IMSI", homepage.imsi, context)
-            CopyInfoRow("ICCID", homepage.iccid, context)
+            DeviceIdentifierRow("IMEI", homepage.imei, copyable = true)
+            DeviceIdentifierRow("MAC 地址", homepage.mac, copyable = true)
+            DeviceIdentifierRow("序列号", homepage.serialNumber, copyable = true)
+            DeviceIdentifierRow("IMSI", homepage.imsi, copyable = false)
+            DeviceIdentifierRow("ICCID", homepage.iccid, copyable = true)
         }
     }
 }
@@ -611,25 +600,27 @@ internal fun ManagementCard(
 }
 
 @Composable
-private fun CopyInfoRow(label: String, value: String, context: Context) {
-    var copied by remember(value) { mutableStateOf(false) }
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(1200)
-            copied = false
-        }
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+private fun DeviceIdentifierRow(label: String, value: String, copyable: Boolean) {
+    val identifier = value.trim().ifBlank { "--" }
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-            Text(value.ifBlank { "--" }, style = MaterialTheme.typography.bodyLarge)
+            Text(identifier, style = MaterialTheme.typography.bodyLarge)
         }
-        IconButton(enabled = value.isNotBlank() && value != "--", onClick = {
-            copyToClipboard(context, label, value)
-            copied = true
-        }) {
-            if (copied) Icon(Icons.Rounded.Check, "已复制", tint = Success)
-            else Icon(Icons.Rounded.ContentCopy, "复制$label")
+        if (copyable && identifier != "--") {
+            val context = LocalContext.current
+            var copied by remember(identifier) { mutableStateOf(false) }
+            if (copied) LaunchedEffect(identifier) {
+                delay(1200)
+                copied = false
+            }
+            IconButton(shapes = IconButtonDefaults.shapes(), onClick = {
+                copyToClipboard(context, label, identifier)
+                copied = true
+            }) {
+                if (copied) Icon(Icons.Rounded.Check, "已复制", tint = Success)
+                else Icon(Icons.Rounded.ContentCopy, "复制$label")
+            }
         }
     }
 }

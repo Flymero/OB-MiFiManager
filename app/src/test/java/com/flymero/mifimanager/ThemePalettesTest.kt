@@ -8,6 +8,7 @@ import com.flymero.mifimanager.data.model.ThemePaletteStyle
 import com.flymero.mifimanager.data.model.ThemeSettings
 import com.flymero.mifimanager.ui.theme.ThemePresets
 import com.flymero.mifimanager.ui.theme.generateThemeColorScheme
+import com.flymero.mifimanager.ui.theme.styleSwatch
 import com.flymero.mifimanager.ui.theme.themePreset
 import org.junit.Assert.*
 import org.junit.Test
@@ -19,6 +20,15 @@ class ThemePalettesTest {
         assertEquals(ThemeSettings().customColorArgb, themePreset("mifi_blue").colorArgb)
         assertEquals(themePreset("mifi_blue"), themePreset("removed-preset"))
         assertEquals(themePreset("mifi_blue"), themePreset(""))
+    }
+
+    @Test fun styleSwatchesMatchAppliedColorsInBothModes() {
+        for (sample in samples) {
+            val swatch = styleSwatch(sample.seed, sample.dark, sample.style)
+            assertEquals(sample.label, sample.scheme.primary, swatch.primary)
+            assertEquals(sample.label, sample.scheme.secondaryContainer, swatch.secondaryContainer)
+            assertEquals(sample.label, sample.scheme.tertiary, swatch.tertiary)
+        }
     }
 
     @Test fun everyStyleKeepsTextReadableWithPresetsAndExtremeSeedsInBothModes() {

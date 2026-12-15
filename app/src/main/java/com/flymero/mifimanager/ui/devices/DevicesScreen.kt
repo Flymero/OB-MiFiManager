@@ -54,7 +54,6 @@ import com.flymero.mifimanager.ui.components.InfoRow
 import com.flymero.mifimanager.ui.components.KeyValueRow
 import com.flymero.mifimanager.ui.components.MiFiLoadingIndicator
 import com.flymero.mifimanager.ui.components.SectionCard
-import com.flymero.mifimanager.ui.components.ThemeModeButton
 import com.flymero.mifimanager.ui.components.deviceDisplayName
 import com.flymero.mifimanager.ui.theme.mifiDefaultSpatialSpec
 import kotlinx.coroutines.launch
@@ -114,7 +113,6 @@ fun DevicesScreen(
                 IconButton(shapes = IconButtonDefaults.shapes(), onClick = onNavigateToAuth) {
                     Icon(Icons.Default.Security, contentDescription = "上网认证")
                 }
-                ThemeModeButton()
             }
             val chipScroll = rememberLazyListState()
             LaunchedEffect(pagerState.currentPage) {

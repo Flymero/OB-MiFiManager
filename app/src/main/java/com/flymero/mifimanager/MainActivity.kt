@@ -5,7 +5,6 @@ import android.content.res.Configuration
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.flymero.mifimanager.data.model.ThemeMode
 import com.flymero.mifimanager.data.model.ThemeSettings
 import androidx.activity.SystemBarStyle
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,9 +21,8 @@ import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.flymero.mifimanager.data.local.DataStoreHelper
 import com.flymero.mifimanager.navigation.MiFiNavHost
-import com.flymero.mifimanager.ui.theme.LocalThemeControl
+import com.flymero.mifimanager.ui.theme.LocalOpenThemePicker
 import com.flymero.mifimanager.ui.theme.MiFiManagerTheme
-import com.flymero.mifimanager.ui.theme.ThemeControl
 import com.flymero.mifimanager.ui.theme.ThemePickerSheet
 import com.flymero.mifimanager.ui.theme.LocalSystemBarBackgrounds
 import com.flymero.mifimanager.ui.theme.SystemBarAppearance
@@ -71,16 +69,8 @@ class MainActivity : ComponentActivity() {
                 rememberSplashTheme(settings.mode)
                 themeSettings = settings
             }
-            val themeControl = ThemeControl(
-                settings = themeSettings,
-                isDark = darkMode,
-                openThemePicker = { showThemePicker = true },
-                toggleDarkMode = {
-                    applyTheme(themeSettings.copy(mode = if (darkMode) ThemeMode.LIGHT else ThemeMode.DARK))
-                }
-            )
             CompositionLocalProvider(
-                LocalThemeControl provides themeControl,
+                LocalOpenThemePicker provides { showThemePicker = true },
                 com.flymero.mifimanager.ui.components.LocalPagePollingEnabled provides !showThemePicker
             ) {
                 MiFiManagerTheme(settings = themeSettings, darkTheme = darkMode) {

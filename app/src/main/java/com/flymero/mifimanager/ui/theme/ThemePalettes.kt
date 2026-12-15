@@ -38,10 +38,20 @@ fun generateThemeColorScheme(
     seedArgb: Int,
     darkTheme: Boolean,
     style: ThemePaletteStyle
-): ColorScheme {
+): ColorScheme = materialScheme(seedArgb, darkTheme, style).toComposeColorScheme()
+
+internal data class StyleSwatch(val primary: Color, val secondaryContainer: Color, val tertiary: Color)
+
+// The picker only needs three roles per style, not nine full Compose color schemes.
+internal fun styleSwatch(seedArgb: Int, darkTheme: Boolean, style: ThemePaletteStyle): StyleSwatch =
+    with(materialScheme(seedArgb, darkTheme, style)) {
+        StyleSwatch(Color(primary), Color(secondaryContainer), Color(tertiary))
+    }
+
+private fun materialScheme(seedArgb: Int, darkTheme: Boolean, style: ThemePaletteStyle): DynamicScheme {
     val source = Hct.fromInt(seedArgb or 0xFF000000.toInt())
     val spec = ColorSpec.SpecVersion.SPEC_2021
-    val scheme = when (style) {
+    return when (style) {
         ThemePaletteStyle.TONAL_SPOT -> SchemeTonalSpot(source, darkTheme, 0.0, spec)
         ThemePaletteStyle.NEUTRAL -> SchemeNeutral(source, darkTheme, 0.0, spec)
         ThemePaletteStyle.VIBRANT -> SchemeVibrant(source, darkTheme, 0.0, spec)
@@ -52,7 +62,6 @@ fun generateThemeColorScheme(
         ThemePaletteStyle.FIDELITY -> SchemeFidelity(source, darkTheme, 0.0, spec)
         ThemePaletteStyle.CONTENT -> SchemeContent(source, darkTheme, 0.0, spec)
     }
-    return scheme.toComposeColorScheme()
 }
 
 private fun DynamicScheme.toComposeColorScheme() = ColorScheme(

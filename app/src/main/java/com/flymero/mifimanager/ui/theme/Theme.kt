@@ -24,14 +24,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.flymero.mifimanager.data.model.ThemeColorSource
 import com.flymero.mifimanager.data.model.ThemeSettings
 
-data class ThemeControl(
-    val settings: ThemeSettings = ThemeSettings(),
-    val isDark: Boolean = false,
-    val openThemePicker: () -> Unit = {},
-    val toggleDarkMode: () -> Unit = {}
-)
-
-val LocalThemeControl = compositionLocalOf { ThemeControl() }
+internal val LocalOpenThemePicker = compositionLocalOf<() -> Unit> { {} }
 internal val LocalIsDarkTheme = compositionLocalOf { false }
 
 object AppColors {

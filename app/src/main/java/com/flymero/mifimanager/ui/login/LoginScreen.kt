@@ -61,7 +61,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.flymero.mifimanager.ui.components.MiFiActionContent
 import com.flymero.mifimanager.ui.theme.mifiFastEffectsSpec
 import com.flymero.mifimanager.ui.theme.mifiFastSpatialSpec
-import com.flymero.mifimanager.ui.theme.LocalThemeControl
+import com.flymero.mifimanager.ui.theme.LocalOpenThemePicker
 
 @Composable
 fun LoginScreen(
@@ -85,7 +85,7 @@ fun LoginScreen(
         if (state.isSuccess) onLoginSuccess()
     }
 
-    val themeControl = LocalThemeControl.current
+    val openThemePicker = LocalOpenThemePicker.current
     val keyboard = LocalSoftwareKeyboardController.current
     val canSubmit = !state.isLoading && !state.isSuccess &&
         state.username.isNotBlank() && state.password.isNotEmpty()
@@ -105,7 +105,7 @@ fun LoginScreen(
                 shapes = IconButtonDefaults.shapes(),
                 onClick = {
                     keyboard?.hide()
-                    themeControl.openThemePicker()
+                    openThemePicker()
                 },
                 colors = IconButtonDefaults.iconButtonColors(
                     containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)

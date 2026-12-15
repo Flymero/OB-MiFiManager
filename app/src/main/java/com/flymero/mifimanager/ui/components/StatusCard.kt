@@ -24,15 +24,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DevicesOther
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Wifi
-import androidx.compose.material3.FilledTonalIconButton
-import com.flymero.mifimanager.ui.theme.LocalThemeControl
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -60,17 +56,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.flymero.mifimanager.ui.theme.Success
 import com.flymero.mifimanager.ui.theme.mifiFastSpatialSpec
-
-@Composable
-fun ThemeModeButton() {
-    val theme = LocalThemeControl.current
-    FilledTonalIconButton(onClick = theme.toggleDarkMode, shapes = IconButtonDefaults.shapes()) {
-        Icon(
-            if (theme.isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-            if (theme.isDark) "切换至浅色" else "切换至深色"
-        )
-    }
-}
 
 @Composable
 fun SectionCard(

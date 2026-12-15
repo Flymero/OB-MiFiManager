@@ -5,7 +5,6 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.FlowRow
-import com.flymero.mifimanager.ui.components.ThemeModeButton
 import com.flymero.mifimanager.ui.components.SettingsSummaryRow
 import com.flymero.mifimanager.ui.theme.SheetSystemBarsEffect
 import com.flymero.mifimanager.ui.components.ExpressiveRefreshBox
@@ -25,7 +24,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -219,10 +220,12 @@ fun WifiScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("WiFi 管理", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                ThemeModeButton()
-            }
+            Text(
+                "WiFi 管理",
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).wrapContentHeight(),
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold
+            )
 
             SectionCard {
                 Row(

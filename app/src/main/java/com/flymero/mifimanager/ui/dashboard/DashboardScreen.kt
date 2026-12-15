@@ -139,7 +139,6 @@ import com.flymero.mifimanager.ui.components.SectionDivider
 import com.flymero.mifimanager.ui.components.cardPressFeedback
 import com.flymero.mifimanager.ui.theme.BatteryLow
 import com.flymero.mifimanager.ui.theme.BatteryMedium
-import com.flymero.mifimanager.ui.components.ThemeModeButton
 import com.flymero.mifimanager.ui.theme.SignalBad
 import com.flymero.mifimanager.ui.theme.SignalExcellent
 import com.flymero.mifimanager.ui.theme.SignalFair
@@ -322,7 +321,6 @@ fun DashboardScreen(
                                 contentDescription = if (isEditingCards) "完成编辑" else "编辑首页卡片"
                             )
                         }
-                        if (!isEditingCards) ThemeModeButton()
                     }
                 }
 
